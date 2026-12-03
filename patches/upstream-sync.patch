@@ -923,26 +923,18 @@ index a3c0c125..ed36a90a 100644
      private fun sanitizeMode(mode: String): String {
          val hasR = mode.contains('r')
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/GlobalState.kt b/android/app/src/main/kotlin/com/appshub/bettbox/GlobalState.kt
-index 6ff8cf66..8340616f 100644
+index 6ff8cf66..2c54c1a5 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/GlobalState.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/GlobalState.kt
-@@ -6,14 +6,11 @@ import android.os.Looper
- import android.os.SystemClock
- import android.service.quicksettings.TileService
- import com.appshub.bettbox.plugins.AppPlugin
--import com.appshub.bettbox.plugins.ServicePlugin
+@@ -10,6 +10,7 @@ import com.appshub.bettbox.plugins.ServicePlugin
  import com.appshub.bettbox.plugins.TilePlugin
  import com.appshub.bettbox.plugins.VpnPlugin
  import com.appshub.bettbox.services.BettboxTileService
--import io.flutter.FlutterInjector
 +import com.appshub.bettbox.widget.HomeWidgets
+ import io.flutter.FlutterInjector
  import io.flutter.embedding.engine.FlutterEngine
--import io.flutter.embedding.engine.dart.DartExecutor
--import io.flutter.plugins.GeneratedPluginRegistrant
- import kotlinx.coroutines.CoroutineScope
- import kotlinx.coroutines.Dispatchers
- import kotlinx.coroutines.Job
-@@ -53,6 +50,7 @@ object GlobalState {
+ import io.flutter.embedding.engine.dart.DartExecutor
+@@ -53,6 +54,7 @@ object GlobalState {
  
      private const val TOGGLE_DEBOUNCE_MS = 1000L
      private const val PENDING_TIMEOUT_MS = 5000L
@@ -950,12 +942,7 @@ index 6ff8cf66..8340616f 100644
      private const val STOP_LOCK_TIMEOUT_MS = 5000L
      private const val RESTART_WAIT_TIMEOUT_MS = 15000L
  
-@@ -69,11 +67,13 @@ object GlobalState {
-     private var pendingTimeoutJob: Job? = null
- 
-     var flutterEngine: FlutterEngine? = null
--    private var serviceEngine: FlutterEngine? = null
- 
+@@ -74,6 +76,9 @@ object GlobalState {
      @Volatile
      var isSmartStopped = false
  
@@ -965,7 +952,7 @@ index 6ff8cf66..8340616f 100644
      @Volatile
      var isStopping = false
  
-@@ -180,6 +180,7 @@ object GlobalState {
+@@ -180,6 +185,7 @@ object GlobalState {
          currentRunState = newState
          _runState.value = newState
          requestTileUpdate()
@@ -973,7 +960,7 @@ index 6ff8cf66..8340616f 100644
      }
  
      private val tileRetryRunnable = Runnable {
-@@ -208,10 +209,10 @@ object GlobalState {
+@@ -208,10 +214,10 @@ object GlobalState {
          }
      }
  
@@ -986,7 +973,7 @@ index 6ff8cf66..8340616f 100644
              if (currentRunState == RunState.PENDING) {
                  android.util.Log.w("GlobalState", "PENDING state timeout, resetting to STOP")
                  updateRunState(RunState.STOP)
-@@ -249,10 +250,8 @@ object GlobalState {
+@@ -249,10 +255,8 @@ object GlobalState {
          }.getOrDefault(false)
      }
  
@@ -999,7 +986,7 @@ index 6ff8cf66..8340616f 100644
  
      fun syncStatus() {
          if (currentRunState == RunState.PENDING) return
-@@ -262,14 +261,8 @@ object GlobalState {
+@@ -262,14 +266,8 @@ object GlobalState {
  
      suspend fun getText(text: String): String = getCurrentAppPlugin()?.getText(text) ?: ""
  
@@ -1016,7 +1003,7 @@ index 6ff8cf66..8340616f 100644
  
      fun handleToggle() {
          if (!acquireToggleSlot()) return
-@@ -285,9 +278,10 @@ object GlobalState {
+@@ -285,9 +283,10 @@ object GlobalState {
          if (currentRunState != RunState.STOP) return false
  
          updateRunState(RunState.PENDING)
@@ -1029,7 +1016,7 @@ index 6ff8cf66..8340616f 100644
          }
          return true
      }
-@@ -299,12 +293,7 @@ object GlobalState {
+@@ -299,12 +298,7 @@ object GlobalState {
          updateRunState(RunState.PENDING)
          startPendingTimeout()
          runLock.withLock {
@@ -1043,7 +1030,7 @@ index 6ff8cf66..8340616f 100644
          }
      }
  
-@@ -389,13 +378,17 @@ object GlobalState {
+@@ -389,13 +383,17 @@ object GlobalState {
                          plugins.add(plugin)
                      }
                  }
@@ -1804,7 +1791,7 @@ index 98c91019..0a82dc84 100644
  
      private fun getSelfLastUpdateTime(): Long {
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt
-index f1ab5fb2..3c9c886e 100644
+index f1ab5fb2..ca936c91 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt
 @@ -3,6 +3,7 @@ package com.appshub.bettbox.plugins
@@ -1815,7 +1802,7 @@ index f1ab5fb2..3c9c886e 100644
  import com.appshub.bettbox.GlobalState
  import com.appshub.bettbox.RunState
  import com.appshub.bettbox.models.VpnOptions
-@@ -22,18 +23,18 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -22,18 +23,28 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          private val gson = Gson()
          private const val TAG = "ServicePlugin"
  
@@ -1830,6 +1817,16 @@ index f1ab5fb2..3c9c886e 100644
              }
          }
  
++        fun appWarn(tag: String, message: String) {
++            Log.w(tag, message)
++            notify("log", mapOf("level" to "warn", "message" to message))
++        }
++
++        fun appError(tag: String, message: String) {
++            Log.e(tag, message)
++            notify("log", mapOf("level" to "error", "message" to message))
++        }
++
          fun notifyNetworkChanged() = notify("networkChanged")
 -        fun notifyQuickResponse() = notify("quickResponse")
          fun notifyVpnStartFailed() = notify("vpnStartFailed")
@@ -1837,7 +1834,7 @@ index f1ab5fb2..3c9c886e 100644
          fun notifyRunStateChanged(state: RunState) {
              mainHandler.post {
                  activeChannels.forEach { ch ->
-@@ -63,43 +64,38 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -63,43 +74,38 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  VpnPlugin.handleStop(force = true)
                  result.success(true)
              }
@@ -1900,7 +1897,7 @@ index f1ab5fb2..3c9c886e 100644
              "updateNotificationSpeed" -> {
                  VpnPlugin.handleUpdateNotificationSpeed(
                      call.argument<String>("profileName") ?: "",
-@@ -115,18 +111,8 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -115,18 +121,8 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  result.success(true)
              }
              "restoreNotification" -> {
@@ -1934,7 +1931,7 @@ index b7ba0be1..a9289c08 100644
      private fun safeInvokeMethod(method: String) {
          val ch = channel ?: return
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt
-index 1c4f04bd..3e36772f 100644
+index 1c4f04bd..56bcd75f 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt
 @@ -10,7 +10,10 @@ import android.net.Network
@@ -1967,24 +1964,14 @@ index 1c4f04bd..3e36772f 100644
  import java.net.Inet6Address
  import java.net.InetSocketAddress
  import java.net.NetworkInterface
-@@ -53,7 +59,7 @@ import java.util.concurrent.ConcurrentHashMap
- import java.util.concurrent.atomic.AtomicBoolean
- import kotlin.concurrent.withLock
- 
--data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
-+data object VpnPlugin {
-     @Volatile
-     private var bettBoxService: BaseServiceInterface? = null
-     @Volatile
-@@ -63,12 +69,21 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -63,12 +69,22 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      private var isBind = false
      private val isBinding = AtomicBoolean(false)
  
--    private var job = SupervisorJob()
--    private var scope = CoroutineScope(Dispatchers.Default + job as kotlin.coroutines.CoroutineContext)
 +    val isConnecting: Boolean get() = isBinding.get() || bettBoxService != null
 +
-+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+     private var job = SupervisorJob()
+     private var scope = CoroutineScope(Dispatchers.Default + job as kotlin.coroutines.CoroutineContext)
      private var lastStartForegroundParams: StartForegroundParams? = null
      private val uidPageNameMap = ConcurrentHashMap<Int, String>()
      private var suspendModule: SuspendModule? = null
@@ -2000,7 +1987,7 @@ index 1c4f04bd..3e36772f 100644
      /// Сторож утечек: живёт в сервисном процессе, пока поднят VPN
      private var leakWatchdog: LeakWatchdog? = null
  
-@@ -77,9 +92,9 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -77,9 +93,9 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      private var pauseJob: Job? = null
  
      @Volatile
@@ -2013,17 +2000,19 @@ index 1c4f04bd..3e36772f 100644
      private var lastDns = ""
  
      @Volatile
-@@ -92,9 +107,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -92,10 +108,10 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      }
  
      private var bindTimeoutJob: Job? = null
--    private val attachedMessengers = Collections.newSetFromMap(ConcurrentHashMap<BinaryMessenger, Boolean>())
--    private val channelMap = ConcurrentHashMap<BinaryMessenger, MethodChannel>()
--    private val activeChannels = CopyOnWriteArrayList<MethodChannel>()
-     private val networkCallbackRegistered = AtomicBoolean(false)
++    private val networkCallbackRegistered = AtomicBoolean(false)
+     private val attachedMessengers = Collections.newSetFromMap(ConcurrentHashMap<BinaryMessenger, Boolean>())
+     private val channelMap = ConcurrentHashMap<BinaryMessenger, MethodChannel>()
+     private val activeChannels = CopyOnWriteArrayList<MethodChannel>()
+-    private val networkCallbackRegistered = AtomicBoolean(false)
  
      private val connection = object : ServiceConnection {
-@@ -131,6 +143,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+         override fun onServiceConnected(className: ComponentName, service: IBinder) {
+@@ -131,6 +147,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          if (job.isCancelled) {
              job = SupervisorJob()
              scope = CoroutineScope(Dispatchers.Default + job as kotlin.coroutines.CoroutineContext)
@@ -2031,7 +2020,17 @@ index 1c4f04bd..3e36772f 100644
          }
  
          val channel = MethodChannel(flutterPluginBinding.binaryMessenger, "vpn")
-@@ -161,11 +174,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -151,6 +168,9 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+             }
+         }
+ 
++    }
++
++    fun attach() {
+         scope.launch {
+             var dns = when {
+                 lastDns.isNotBlank() -> lastDns
+@@ -161,11 +181,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  dns = getCurrentDns()
                  if (dns.isNotBlank()) lastDns = dns
              }
@@ -2044,7 +2043,28 @@ index 1c4f04bd..3e36772f 100644
          }
  
          if (GlobalState.currentRunState == RunState.START && bettBoxService == null) {
-@@ -221,9 +230,12 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -187,6 +203,20 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+         }
+     }
+ 
++    private fun invokeDart(method: String, arguments: Any? = null) {
++        if (activeChannels.isEmpty()) return
++        scope.launch {
++            withContext(Dispatchers.Main) {
++                activeChannels.forEach { channel ->
++                    runCatching { channel.invokeMethod(method, arguments) }
++                        .onFailure {
++                            android.util.Log.w("VpnPlugin", "invokeDart($method) failed: ${it.message}")
++                        }
++                }
++            }
++        }
++    }
++
+     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+         when (call.method) {
+             "start" -> {
+@@ -221,9 +251,12 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  result.success(getCurrentDns())
              }
  
@@ -2060,7 +2080,7 @@ index 1c4f04bd..3e36772f 100644
                  result.success(true)
              }
  
-@@ -231,6 +243,15 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -231,6 +264,15 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  result.success(GlobalState.isSmartStopped)
              }
  
@@ -2076,7 +2096,7 @@ index 1c4f04bd..3e36772f 100644
              "smartStop" -> {
                  handleSmartStop()
                  result.success(true)
-@@ -253,11 +274,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -253,11 +295,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              "getPauseState" -> {
                  result.success(mapOf("until" to GlobalState.pauseUntilWallClock))
              }
@@ -2088,7 +2108,7 @@ index 1c4f04bd..3e36772f 100644
  
              "updateNotificationSpeed" -> {
                  handleUpdateNotificationSpeed(
-@@ -288,10 +304,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -288,10 +325,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              }
          }
      }
@@ -2099,7 +2119,16 @@ index 1c4f04bd..3e36772f 100644
  
      /// Системная часть стелс-проверки (экран живёт в UI-процессе, где
      /// Dart-геттер `vpn` равен null, поэтому вызов идёт прямо в канал).
-@@ -366,8 +378,15 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -351,6 +384,8 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+         )
+     }
+ 
++    fun hasPhysicalNetwork(): Boolean = getActivePhysicalNetworks().isNotEmpty()
++
+     private fun getActivePhysicalNetworks(): Set<Network> {
+         val current = networks
+         if (current.isNotEmpty()) return current
+@@ -366,8 +401,15 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          return cm.activeNetwork?.takeIf(isPhysical)?.let { setOf(it) } ?: emptySet()
      }
  
@@ -2116,7 +2145,7 @@ index 1c4f04bd..3e36772f 100644
              connectivity?.getLinkProperties(network)
                  ?.linkAddresses
                  ?.mapNotNull { it.address }
-@@ -381,7 +400,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -381,7 +423,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      }
  
      fun getLocalGateways(): List<String> = runCatching {
@@ -2125,7 +2154,7 @@ index 1c4f04bd..3e36772f 100644
              connectivity?.getLinkProperties(network)
                  ?.routes
                  ?.filter { it.isDefaultRoute() }
-@@ -398,6 +417,54 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -398,6 +440,54 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          emptyList()
      }
  
@@ -2180,7 +2209,7 @@ index 1c4f04bd..3e36772f 100644
      fun handleStart(options: VpnOptions): Boolean {
          cancelPauseSilently()
          onUpdateNetwork()
-@@ -415,25 +482,34 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -415,25 +505,34 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      private fun handleStartVpn() {
          GlobalState.getCurrentAppPlugin()?.requestVpnPermission {
              handleStartService()
@@ -2219,7 +2248,7 @@ index 1c4f04bd..3e36772f 100644
      fun getCurrentDns(): String {
          val dnsSet = when {
              networkDnsMap.isNotEmpty() -> networkDnsMap.values.flatMap { it }
-@@ -462,7 +538,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -462,7 +561,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      private val callback = object : ConnectivityManager.NetworkCallback() {
          override fun onAvailable(network: Network) {
              networks.add(network)
@@ -2227,7 +2256,7 @@ index 1c4f04bd..3e36772f 100644
              invokeDart("networkChanged")
              leakWatchdog?.onNetworkChanged()
          }
-@@ -471,7 +546,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -471,7 +569,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              networks.remove(network)
              networkDnsMap.remove(network)
              onUpdateNetwork()
@@ -2235,7 +2264,7 @@ index 1c4f04bd..3e36772f 100644
              invokeDart("networkChanged")
              leakWatchdog?.onNetworkChanged()
          }
-@@ -489,6 +563,16 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -489,6 +586,16 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
      }.build()
  
@@ -2252,7 +2281,7 @@ index 1c4f04bd..3e36772f 100644
      private fun registerNetworkCallback() {
          if (!networkCallbackRegistered.compareAndSet(false, true)) return
          runCatching {
-@@ -497,11 +581,36 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -497,11 +604,36 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          }.onFailure {
              networkCallbackRegistered.set(false)
              android.util.Log.e("VpnPlugin", "Failed to register network callback: ${it.message}")
@@ -2289,7 +2318,7 @@ index 1c4f04bd..3e36772f 100644
          runCatching {
              connectivity?.unregisterNetworkCallback(callback)
          }.onFailure {
-@@ -512,58 +621,28 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -512,58 +644,28 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              onUpdateNetwork()
          }
      }
@@ -2364,7 +2393,7 @@ index 1c4f04bd..3e36772f 100644
      private suspend fun startForeground() {
          val shouldUpdate = GlobalState.runLock.withLock {
              GlobalState.currentRunState == RunState.START || GlobalState.isSmartStopped
-@@ -575,21 +654,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -575,21 +677,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          } catch (e: Exception) {
              android.util.Log.e("VpnPlugin", "startForeground error: ${e.message}")
          }
@@ -2387,7 +2416,7 @@ index 1c4f04bd..3e36772f 100644
      }
  
      fun handleUpdateNotificationSpeed(profileName: String, speedInfo: String) {
-@@ -600,14 +665,82 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -600,14 +688,82 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              GlobalState.isSpeedNotificationEnabled = true
          }
          updateNotificationSpeed(profileName, speedInfo)
@@ -2472,7 +2501,7 @@ index 1c4f04bd..3e36772f 100644
              }
          }
      }
-@@ -658,7 +791,18 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -658,7 +814,18 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
  
      private fun handleStartService() {
          if (GlobalState.isCurrentlyStopping()) {
@@ -2492,7 +2521,7 @@ index 1c4f04bd..3e36772f 100644
              return
          }
          if (bettBoxService == null) {
-@@ -678,16 +822,13 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -678,16 +845,13 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                      if (prepareIntent != null) {
                          android.util.Log.w("VpnPlugin", "VPN permission required before start")
                          GlobalState.updateRunState(RunState.STOP)
@@ -2511,7 +2540,7 @@ index 1c4f04bd..3e36772f 100644
                  val startAllowed = GlobalState.runLock.withLock {
                      if (GlobalState.currentRunState == RunState.START) {
                          android.util.Log.d("VpnPlugin", "Service already running, refreshing notification")
-@@ -699,6 +840,9 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -699,6 +863,9 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                          GlobalState.updateRunState(RunState.STOP)
                          return@withLock false
                      }
@@ -2521,7 +2550,7 @@ index 1c4f04bd..3e36772f 100644
                      GlobalState.updateRunState(RunState.START)
                      lastStartForegroundParams = null
                      true
-@@ -707,6 +851,10 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -707,6 +874,10 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  if (!startAllowed || currentOptions == null) return@launch
  
                  performStartCore(currentOptions, retry = true, notifyOnFailure = true)
@@ -2532,7 +2561,7 @@ index 1c4f04bd..3e36772f 100644
              } catch (e: Exception) {
                  android.util.Log.e("VpnPlugin", "Fatal error in start flow: ${e.message}")
                  GlobalState.updateRunState(RunState.STOP)
-@@ -719,6 +867,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -719,6 +890,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          retry: Boolean,
          notifyOnFailure: Boolean
      ) {
@@ -2540,7 +2569,7 @@ index 1c4f04bd..3e36772f 100644
          var fd: Int? = 0
          try {
              fd = bettBoxService?.start(currentOptions)
-@@ -755,23 +904,37 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -755,23 +927,37 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          }
          if (!canStart) return
  
@@ -2566,12 +2595,12 @@ index 1c4f04bd..3e36772f 100644
                  Core.stopTun()
 -                return@withLock
 +                return@withLock false
-             }
--            scope.launch { startForeground() }
++            }
 +            scope.launch {
 +                startForeground()
 +                startStickyService()
-+            }
+             }
+-            scope.launch { startForeground() }
 +            Core.screenStateChanged(isInteractive())
              if (currentOptions.dozeSuspend) {
                  suspendModule?.uninstall()
@@ -2582,7 +2611,7 @@ index 1c4f04bd..3e36772f 100644
          }
  
          // Сторож утечек — только в режиме VPN (когда tun реально поднят).
-@@ -783,6 +946,20 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -783,6 +969,20 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              leakWatchdog?.start()
          }
          onUpdateNetwork()
@@ -2603,7 +2632,7 @@ index 1c4f04bd..3e36772f 100644
      }
  
      private fun protect(fd: Int): Boolean {
-@@ -833,14 +1010,19 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -833,14 +1033,19 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          val shouldForceStop: Boolean
          GlobalState.runLock.withLock {
              if (!force && GlobalState.currentRunState == RunState.STOP) return
@@ -2624,7 +2653,7 @@ index 1c4f04bd..3e36772f 100644
          suspendModule?.uninstall()
          suspendModule = null
          leakWatchdog?.stop()
-@@ -876,17 +1058,24 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -876,17 +1081,24 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              GlobalState.updateIsStopping(false)
              delay(200)
              withContext(Dispatchers.Main) {
@@ -2650,7 +2679,7 @@ index 1c4f04bd..3e36772f 100644
          suspendModule?.uninstall()
          suspendModule = null
          leakWatchdog?.stop()
-@@ -922,7 +1111,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -922,7 +1134,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              }
              if (!startAllowed) return@launch
  
@@ -2658,7 +2687,7 @@ index 1c4f04bd..3e36772f 100644
              (bettBoxService as? BettboxService)?.resetNotificationBuilder()
              (bettBoxService as? BettboxVpnService)?.resetNotificationBuilder()
              performStartCore(options, retry = false, notifyOnFailure = false)
-@@ -934,6 +1122,10 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -934,6 +1145,10 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          return true
      }
  
