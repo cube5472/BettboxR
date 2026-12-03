@@ -87,3 +87,6 @@ DEL - plugins/flutter_qjs/example/macos/Runner/Assets.xcassets/AppIcon.appiconse
 DEL - plugins/flutter_qjs/example/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_64.png
 DEL - plugins/flutter_qjs/example/windows/runner/resources/app_icon.ico
 GET a2c99769 snapshots/home.jpg
+
+GET v1.20.3 assets/images/avatars/LancelotRar.jpg
+GET v1.20.3 assets/images/avatars/iuuuuuuuu.jpg
