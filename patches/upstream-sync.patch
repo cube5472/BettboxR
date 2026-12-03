@@ -923,7 +923,7 @@ index a3c0c125..ed36a90a 100644
      private fun sanitizeMode(mode: String): String {
          val hasR = mode.contains('r')
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/GlobalState.kt b/android/app/src/main/kotlin/com/appshub/bettbox/GlobalState.kt
-index 6ff8cf66..2c54c1a5 100644
+index 6ff8cf66..c7cee46b 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/GlobalState.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/GlobalState.kt
 @@ -10,6 +10,7 @@ import com.appshub.bettbox.plugins.ServicePlugin
@@ -1030,7 +1030,7 @@ index 6ff8cf66..2c54c1a5 100644
          }
      }
  
-@@ -389,13 +383,17 @@ object GlobalState {
+@@ -389,6 +383,10 @@ object GlobalState {
                          plugins.add(plugin)
                      }
                  }
@@ -1041,14 +1041,14 @@ index 6ff8cf66..2c54c1a5 100644
              }
          }
      }
- 
-     fun isServiceEngineRunning(): Boolean = serviceEngine != null
- 
--    fun reconnectIpc() {
--        (serviceEngine?.plugins?.get(TilePlugin::class.java) as? TilePlugin)?.handleReconnectIpc()
+@@ -398,4 +396,8 @@ object GlobalState {
+     fun reconnectIpc() {
+         (serviceEngine?.plugins?.get(TilePlugin::class.java) as? TilePlugin)?.handleReconnectIpc()
+     }
++
 +    fun notifyLowMemory() {
 +        runCatching { flutterEngine?.dartExecutor?.notifyLowMemoryWarning() }
-     }
++    }
  }
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/MainActivity.kt b/android/app/src/main/kotlin/com/appshub/bettbox/MainActivity.kt
 index cacddf64..3457b4a0 100644
@@ -1791,7 +1791,7 @@ index 98c91019..0a82dc84 100644
  
      private fun getSelfLastUpdateTime(): Long {
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt
-index f1ab5fb2..ca936c91 100644
+index f1ab5fb2..b796d122 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt
 @@ -3,6 +3,7 @@ package com.appshub.bettbox.plugins
@@ -1918,18 +1918,27 @@ index f1ab5fb2..ca936c91 100644
                  result.success(true)
              }
              "setHighPriorityNotification" -> {
-diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/TilePlugin.kt b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/TilePlugin.kt
-index b7ba0be1..a9289c08 100644
---- a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/TilePlugin.kt
-+++ b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/TilePlugin.kt
-@@ -31,7 +31,6 @@ class TilePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
- 
-     fun handleStart() = safeInvokeMethod("start")
-     fun handleStop() = safeInvokeMethod("stop")
--    fun handleReconnectIpc() = safeInvokeMethod("reconnectIpc")
- 
-     private fun safeInvokeMethod(method: String) {
-         val ch = channel ?: return
+@@ -134,6 +130,20 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+                 VpnPlugin.setHighPriorityNotification(enabled)
+                 result.success(true)
+             }
++            "init" -> {
++                GlobalState.getCurrentAppPlugin()?.requestNotificationsPermission()
++                GlobalState.initServiceEngine()
++                result.success(true)
++            }
++            "isServiceEngineRunning" -> result.success(GlobalState.isServiceEngineRunning())
++            "reconnectIpc" -> {
++                GlobalState.reconnectIpc()
++                result.success(true)
++            }
++            "destroy" -> {
++                GlobalState.destroyServiceEngine()
++                result.success(true)
++            }
+             else -> result.notImplemented()
+         }
+     }
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt
 index 1c4f04bd..56bcd75f 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt
