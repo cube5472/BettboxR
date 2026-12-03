@@ -303552,10 +303552,10 @@ index b38629cc..00000000
 -
 -Future<void> main() => integrationDriver();
 diff --git a/plugins/flutter_distributor/packages/flutter_app_builder/lib/src/builders/app_builder.dart b/plugins/flutter_distributor/packages/flutter_app_builder/lib/src/builders/app_builder.dart
-index 4fc0cd76..9deb57da 100644
+index 4fc0cd76..6c9dbed5 100644
 --- a/plugins/flutter_distributor/packages/flutter_app_builder/lib/src/builders/app_builder.dart
 +++ b/plugins/flutter_distributor/packages/flutter_app_builder/lib/src/builders/app_builder.dart
-@@ -57,13 +57,6 @@ abstract class AppBuilder {
+@@ -57,15 +57,16 @@ abstract class AppBuilder {
        }
      }
  
@@ -303567,8 +303567,19 @@ index 4fc0cd76..9deb57da 100644
 -    ]);
 -
      ProcessResult processResult = await flutter.withEnv(environment).build(
-       [buildSubcommand, ...buildArguments],
+-      [buildSubcommand, ...buildArguments],
++      [
++        buildSubcommand,
++        ...buildArguments,
++        // Плагины из новых шаблонов сообщают compileSdk 2147483647 (сентинел),
++        // и валидация Flutter-тулинга требует SDK выше 36. Обход — сам тул
++        // предлагает этот флаг (CI-лог сборки №5).
++        if (buildSubcommand == 'apk' || buildSubcommand == 'appbundle')
++          '--android-skip-build-dependency-validation',
++      ],
      );
+ 
+     if (processResult.exitCode != 0) {
 diff --git a/plugins/flutter_distributor/packages/flutter_app_packager/lib/src/makers/appimage/app_package_maker_appimage.dart b/plugins/flutter_distributor/packages/flutter_app_packager/lib/src/makers/appimage/app_package_maker_appimage.dart
 index d9c2149d..da7e5df1 100644
 --- a/plugins/flutter_distributor/packages/flutter_app_packager/lib/src/makers/appimage/app_package_maker_appimage.dart
