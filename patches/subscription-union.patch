@@ -1,8 +1,8 @@
 diff --git a/lib/generator/generator_core.dart b/lib/generator/generator_core.dart
-index 29b4db5..f3422dd 100644
+index adf142d..84b4c5b 100644
 --- a/lib/generator/generator_core.dart
 +++ b/lib/generator/generator_core.dart
-@@ -1359,7 +1359,16 @@ final RegExp _proxyLinkSchemeRe = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*://');
+@@ -1364,7 +1364,16 @@ final RegExp _proxyLinkSchemeRe = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*://');
  
  /// Парсит вставленный текст: INI-конфиг WG/AWG или список ссылок (по строке на
  /// прокси). Возвращает список прокси-карт.
@@ -20,7 +20,7 @@ index 29b4db5..f3422dd 100644
    final proxies = <Map<String, dynamic>>[];
    if (text == null || text.trim().isEmpty) return proxies;
  
-@@ -1491,13 +1500,21 @@ List<Map<String, dynamic>> parseManualInput(String? text) {
+@@ -1496,13 +1505,21 @@ List<Map<String, dynamic>> parseManualInput(String? text) {
    // Ссылки разбираются ВСЕГДА, даже когда в тексте есть WG/AWG-INI.
    // Раньше здесь была ветка if/else: при наличии [Interface] все ссылки
    // из того же текста молча выбрасывались — конфиг «затирал» ноды,
@@ -44,7 +44,7 @@ index 29b4db5..f3422dd 100644
      }
    }
    return proxies;
-@@ -1709,7 +1726,12 @@ void _stripIpv6FromProxy(Map<String, dynamic> proxy) {
+@@ -1714,7 +1731,12 @@ void _stripIpv6FromProxy(Map<String, dynamic> proxy) {
  }
  
  /// Достаёт список прокси из разобранного YAML-документа.
@@ -58,7 +58,7 @@ index 29b4db5..f3422dd 100644
    if (doc is! YamlMap || doc['proxies'] is! YamlList) {
      throw _YamlNoProxiesException('в YAML нет списка proxies');
    }
-@@ -1723,6 +1745,10 @@ List<Map<String, dynamic>> _extractYamlProxies(dynamic doc) {
+@@ -1728,6 +1750,10 @@ List<Map<String, dynamic>> _extractYamlProxies(dynamic doc) {
          map['name'] ??= 'proxy';
          _stripIpv6FromProxy(map);
          out.add(map);
@@ -69,7 +69,7 @@ index 29b4db5..f3422dd 100644
        }
      }
    }
-@@ -1736,7 +1762,10 @@ List<Map<String, dynamic>> _extractYamlProxies(dynamic doc) {
+@@ -1741,7 +1767,10 @@ List<Map<String, dynamic>> _extractYamlProxies(dynamic doc) {
  /// каждый ОТДЕЛЬНО (с якорной преамбулой). Спасает конфиги с дубликатами
  /// ключей (два блока proxies после склейки/апдейта), где package:yaml
  /// отказывается парсить документ целиком.
@@ -81,7 +81,7 @@ index 29b4db5..f3422dd 100644
    final lines = text.split('\n');
    final keyProxies = RegExp(r'^proxies\s*:\s*(#.*)?$');
    final anchorDef = RegExp(r'^[^\s#-][^:]*:\s*&\S+');
-@@ -1816,8 +1845,9 @@ List<Map<String, dynamic>> _salvageProxyItems(String text) {
+@@ -1821,8 +1850,9 @@ List<Map<String, dynamic>> _salvageProxyItems(String text) {
              }
            }
          }
@@ -93,7 +93,7 @@ index 29b4db5..f3422dd 100644
        }
      }
      i = j - 1;
-@@ -1831,7 +1861,10 @@ List<Map<String, dynamic>> _salvageProxyItems(String text) {
+@@ -1836,7 +1866,10 @@ List<Map<String, dynamic>> _salvageProxyItems(String text) {
  /// табы, умные кавычки), затем удаление мусорных строк перед YAML, затем
  /// хирургия дубликатов ключей, затем мультидокументный разбор. Если не
  /// помогло ничего — бросает ошибку С ДЕТАЛЯМИ package:yaml (строка/столбец).
@@ -105,7 +105,7 @@ index 29b4db5..f3422dd 100644
    final sanitized = _sanitizeYamlText(text);
    final repaired = _repairBrokenLines(sanitized);
    final variants = <String>[sanitized];
-@@ -1850,7 +1883,7 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
+@@ -1855,7 +1888,7 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
      var current = variant;
      for (var attempt = 0; attempt < 10; attempt++) {
        try {
@@ -114,7 +114,7 @@ index 29b4db5..f3422dd 100644
        } on _YamlNoProxiesException {
          rethrow;
        } on Object catch (e) {
-@@ -1859,7 +1892,7 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
+@@ -1864,7 +1897,7 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
          // спасение по-элементно, затем хирургия (удаление раннего дубля).
          if (e.toString().contains('Duplicate mapping key') ||
              e.toString().contains('Only expected one document')) {
@@ -123,7 +123,7 @@ index 29b4db5..f3422dd 100644
            if (salvaged.isNotEmpty) return salvaged;
          }
          final patched = _removeEarlierDuplicateLine(current, e);
-@@ -1871,7 +1904,7 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
+@@ -1876,7 +1909,7 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
      try {
        final merged = <Map<String, dynamic>>[];
        for (final doc in loadYamlStream(current)) {
@@ -132,7 +132,7 @@ index 29b4db5..f3422dd 100644
        }
        if (merged.isNotEmpty) return merged;
      } on Object {
-@@ -1885,7 +1918,13 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
+@@ -1890,7 +1923,13 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
  }
  
  /// Разбирает тело подписки: clash-YAML, base64 (v2ray) или список ссылок.
@@ -147,7 +147,7 @@ index 29b4db5..f3422dd 100644
    final trimmed = body.trim();
    if (trimmed.isEmpty) {
      throw Exception('сервер вернул пустой ответ');
-@@ -1906,19 +1945,19 @@ List<Map<String, dynamic>> parseSubscriptionBody(String body) {
+@@ -1911,19 +1950,19 @@ List<Map<String, dynamic>> parseSubscriptionBody(String body) {
    }
    // Clash YAML (в т.ч. с мусором до/после — parseYamlSubscription сам справится)
    if (RegExp(r'^\s*proxies\s*:', multiLine: true).hasMatch(trimmed)) {
@@ -171,7 +171,7 @@ index 29b4db5..f3422dd 100644
    if (direct.isNotEmpty) return direct;
    throw Exception('не удалось распознать содержимое (нет proxies или ссылок)');
  }
-@@ -1976,6 +2015,57 @@ void ensureUniqueNames(List<Map<String, dynamic>> proxies) {
+@@ -1981,6 +2020,57 @@ void ensureUniqueNames(List<Map<String, dynamic>> proxies) {
    }
  }
  
@@ -229,7 +229,7 @@ index 29b4db5..f3422dd 100644
  // ---------------- Сборка конфига ----------------
  
  class GeneratorChains {
-@@ -2007,11 +2097,23 @@ class GeneratorParams {
+@@ -2003,11 +2093,23 @@ class GeneratorParams {
    /// ноды. Пусто — фильтра нет.
    final String providerExclude;
    final int providerInterval;
@@ -254,7 +254,7 @@ index 29b4db5..f3422dd 100644
    final List<Map<String, dynamic>> proxies;
    final List<List<String>> chains;
    /// Включённые категории правил (см. kSelectableCategories); «base»
-@@ -2043,6 +2145,8 @@ class GeneratorParams {
+@@ -2038,6 +2140,8 @@ class GeneratorParams {
      this.providerUrl = '',
      this.providerExclude = '',
      this.providerInterval = 86400,
@@ -263,7 +263,7 @@ index 29b4db5..f3422dd 100644
      required this.proxies,
      this.chains = const [],
      this.ruleCategories = kSelectableCategories,
-@@ -2093,6 +2197,8 @@ Map<String, dynamic> generatorParamsToJson(GeneratorParams p) => {
+@@ -2087,6 +2191,8 @@ Map<String, dynamic> generatorParamsToJson(GeneratorParams p) => {
    'providerExclude': p.providerExclude,
    'providerUrl': p.providerUrl,
    'providerInterval': p.providerInterval,
@@ -272,7 +272,7 @@ index 29b4db5..f3422dd 100644
    'proxies': p.proxies,
    'chains': p.chains,
    'ruleCategories': p.ruleCategories,
-@@ -2144,6 +2250,11 @@ GeneratorParams generatorParamsFromJson(Map<String, dynamic> json) {
+@@ -2137,6 +2243,11 @@ GeneratorParams generatorParamsFromJson(Map<String, dynamic> json) {
      providerExclude: json['providerExclude'] as String? ?? '',
      providerUrl: json['providerUrl'] as String? ?? '',
      providerInterval: json['providerInterval'] as int? ?? 86400,
@@ -284,7 +284,7 @@ index 29b4db5..f3422dd 100644
      proxies: _jsonMapList(json['proxies']),
      chains: _jsonStrListList(json['chains']),
      ruleCategories: _jsonStrList(json['ruleCategories']),
-@@ -2431,12 +2542,19 @@ String buildConfig(GeneratorParams p) {
+@@ -2424,12 +2535,19 @@ String buildConfig(GeneratorParams p) {
        // exclude-filter: regex по имени ноды; совпавшие выкидываются
        // ещё на разборе подписки (мусор, инфо-ноды, «剩余/expire» и т.п.).
        final exclude = (sub['exclude'] ?? '').trim();
@@ -304,7 +304,7 @@ index 29b4db5..f3422dd 100644
          // Аналогично основному провайдеру: выравнивает поведение
          // панелей с self-signed сертификатами между режимами.
          'override': {'skip-cert-verify': true},
-@@ -2699,6 +2817,11 @@ String buildConfig(GeneratorParams p) {
+@@ -2687,6 +2805,11 @@ String buildConfig(GeneratorParams p) {
      if (p.providerUrl.trim().isEmpty) {
        throw Exception('Введите URL подписки в формате YAML.');
      }
@@ -316,7 +316,7 @@ index 29b4db5..f3422dd 100644
      config['proxy-providers'] = {
        'subscription': {
          'type': 'http',
-@@ -2715,9 +2838,14 @@ String buildConfig(GeneratorParams p) {
+@@ -2703,9 +2826,14 @@ String buildConfig(GeneratorParams p) {
          // выравнивает поведение с статическим режимом.
          'override': {'skip-cert-verify': true},
          'health-check': {'enable': true, 'url': urlTest, 'interval': 600},
@@ -335,10 +335,10 @@ index 29b4db5..f3422dd 100644
      };
    } else {
 diff --git a/lib/views/generator_view.dart b/lib/views/generator_view.dart
-index ee18c96..727201a 100644
+index 7f8ae70..b7938d9 100644
 --- a/lib/views/generator_view.dart
 +++ b/lib/views/generator_view.dart
-@@ -172,6 +172,14 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -185,6 +185,14 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
    // Кэш разобранных подписок (URL -> прокси): правки локального текста и
    // неудачные обновления не должны «стирать» уже скачанные ноды.
    final Map<String, List<Map<String, dynamic>>> _fetchedProxies = {};
@@ -353,7 +353,7 @@ index ee18c96..727201a 100644
    final List<List<String>> _chains = [];
    bool _parsing = false;
    List<String> _problems = const [];
-@@ -269,6 +277,20 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -282,6 +290,20 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
      // (шаблон = сборка с нуля), пересборка же восстанавливает их из
      // маркера. Работает и для providerMode — до её early-return.
      _providerExclude = params.providerExclude;
@@ -374,47 +374,73 @@ index ee18c96..727201a 100644
      if (params.providerMode) return;
      // _lastParsedText обновляем ДО смены текста: слушатель
      // _onLinksChanged сработает синхронно и не запланирует разбор.
-@@ -330,19 +352,30 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
-     return 'списков';
-   }
+@@ -345,6 +367,8 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
  
--  Future<String> _fetchText(String url) async {
-+  Future<String> _fetchText(
-+    String url, {
+   Future<String> _fetchText(
+     String url, {
 +    String? uaOverride,
 +    bool withSpoof = true,
-+  }) async {
+     Map<String, String>? headers,
+   }) async {
      // Подмена клиента — настройка ПРИЛОЖЕНИЯ (Настройки → Общие →
-     // «Подмена клиента подписок»), генератор для неё отдельного UI не
+@@ -352,19 +376,32 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
      // имеет. Включённая глобальная подмена действует и на скачивание
-     // подписок здесь; выключенная — обычный clash-запрос.
+     // подписок здесь; выключенная — обычный clash-запрос. Явные
+     // заголовки (перебор отпечатков из _fetchSubscriptionText) сильнее.
+-    if (headers == null) {
+-      headers = <String, String>{'User-Agent': 'clash.meta/1.19.0'};
 +    // uaOverride — принудительный UA probe-сверки (kGeneratorFullListUa):
-+    // запрос идёт ровно как обычный clash-клиент, без device-заголовков
-+    // и X-Hwid подмены (withSpoof: false).
-     var headers = <String, String>{'User-Agent': 'clash.meta/1.19.0'};
--    try {
--      final globalSpoof = await SubSpoofStore.getGlobal();
--      final spoofHeaders = await globalSpoof.resolveHeaders();
--      if (spoofHeaders != null) {
--        headers = spoofHeaders;
--      }
--    } catch (_) {}
-+    if (uaOverride != null && uaOverride.isNotEmpty) {
-+      headers = {'User-Agent': uaOverride};
-+    } else if (withSpoof) {
-+      try {
-+        final globalSpoof = await SubSpoofStore.getGlobal();
-+        final spoofHeaders = await globalSpoof.resolveHeaders();
-+        if (spoofHeaders != null) {
-+          headers = spoofHeaders;
-+        }
-+      } catch (_) {}
-+    }
++    // запрос идёт ровно как обычный клиент, без device-заголовков и
++    // X-Hwid подмены (withSpoof: false). Полагаться на промоушен
++    // nullable-параметра после try/catch нельзя: Dart слетает с
++    // промоушена, если переменная присваивалась внутри try
++    // (kernel-сборка CI падала на headers['User-Agent']), поэтому
++    // requestHeaders объявлен не-nullable и получает значение при
++    // инициализации.
++    var requestHeaders = headers ??
++        ((uaOverride != null && uaOverride.isNotEmpty)
++            ? {'User-Agent': uaOverride}
++            : <String, String>{'User-Agent': 'clash.meta/1.19.0'});
++    if (headers == null &&
++        (uaOverride == null || uaOverride.isEmpty) &&
++        withSpoof) {
+       try {
+         final globalSpoof = await SubSpoofStore.getGlobal();
+         final spoofHeaders = await globalSpoof.resolveHeaders();
+         if (spoofHeaders != null) {
+-          headers = spoofHeaders;
++          requestHeaders = spoofHeaders;
+         }
+       } catch (_) {}
+     }
      await SpoofReport.write(
-       'ГЕНЕРАТОР | GET $url | UA: ${headers['User-Agent']} | '
-       'X-Hwid: ${headers['X-Hwid'] ?? 'НЕТ'}',
-@@ -402,6 +435,74 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
-     return body;
+-      'ГЕНЕРАТОР | GET $url | UA: ${headers['User-Agent']} | '
+-      'X-Hwid: ${headers['X-Hwid'] ?? 'НЕТ'}',
++      'ГЕНЕРАТОР | GET $url | UA: ${requestHeaders['User-Agent']} | '
++      'X-Hwid: ${requestHeaders['X-Hwid'] ?? 'НЕТ'}',
+     );
+     Response<String> response;
+     try {
+@@ -374,7 +411,7 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+           responseType: ResponseType.plain,
+           followRedirects: true,
+           validateStatus: (code) => code != null && code >= 200 && code < 400,
+-          headers: headers,
++          headers: requestHeaders,
+         ),
+       );
+     } on DioException catch (e) {
+@@ -384,7 +421,7 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+       // Резервный путь: прямой защищённый фетч мимо туннеля
+       // (VpnService.protect) — как в request.dart. Обычный путь может
+       // упасть на сети/DNS ядра; подписка должна скачиваться всегда.
+-      final native = await protectedFetchNative(url, headers);
++      final native = await protectedFetchNative(url, requestHeaders);
+       if (native == null || native['error'] != null) {
+         await SpoofReport.write(
+           '  ОШИБКА запроса: $e (резерв: '
+@@ -501,6 +538,74 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+         Exception('не удалось скачать подписку: нет доступных отпечатков');
    }
  
 +  /// Probe-сверка имеет смысл, только когда подменный UA отличается от
@@ -453,7 +479,7 @@ index ee18c96..727201a 100644
 +      if (_fullListUaByUrl.containsKey(url)) continue;
 +      try {
 +        if (!await _fullListProbeUseful()) break;
-+        final body = await _fetchText(url);
++        final body = await _fetchSubscriptionText(url);
 +        final parsed = parseSubscriptionBody(body);
 +        var decided = false;
 +        try {
@@ -467,7 +493,7 @@ index ee18c96..727201a 100644
 +            _fullListUaByUrl[url] = kGeneratorFullListUa;
 +            decided = true;
 +            await SpoofReport.write(
-+              'ГЕНЕРАТОР | probe ${_hostOf(url)}: под текущим UA '
++              'ГЕНЕРАТОР | probe ${_hostOf(url)}: под перебором отпечатков '
 +              '${parsed.length} узлов, под $kGeneratorFullListUa — '
 +              '${fullParsed.length} → провайдер получает полный UA',
 +            );
@@ -488,19 +514,19 @@ index ee18c96..727201a 100644
    Future<void> _parseSources({bool fetchUrls = true}) async {
      if (_parsing) return;
      // ВАЖНО: строки локального текста сохраняются КАК ЕСТЬ (с отступами) —
-@@ -479,7 +580,58 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -578,7 +683,58 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
          for (final url in uniqueUrls) {
            try {
-             final body = await _fetchText(url);
+             final body = await _fetchSubscriptionText(url);
 -            final parsed = parseSubscriptionBody(body);
 +            final dropped = <String>[];
 +            var parsed = parseSubscriptionBody(body, droppedLog: dropped);
-+            // Probe-сверка с полным UA: панели режут подписку по
-+            // User-Agent (v2ray-семейству и подменным пресетам — без
-+            // части протоколов). Скачиваем тот же URL обычным
-+            // clash-UA и добавляем недостающие ноды. Решение
-+            // запоминается: при сборке конфига провайдер/резерв
-+            // получит свой header с полным UA.
++            // Probe-сверка с полным UA: перебор отпечатков
++            // (_fetchSubscriptionText) отбирает лучший из клиентских
++            // списков, но ни один клиентский UA не гарантирует все
++            // протоколы — сверяем с обычным clash-запросом и добавляем
++            // недостающие ноды. Решение запоминается: при сборке
++            // конфига провайдер/резерв получит свой header с полным UA.
 +            var fullCount = 0;
 +            try {
 +              if (await _fullListProbeUseful()) {
@@ -548,7 +574,7 @@ index ee18c96..727201a 100644
              if (parsed.isEmpty) {
                problems.add('Подписка ${_hostOf(url)}: прокси не найдены');
                continue;
-@@ -497,6 +649,28 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -596,6 +752,28 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
                  'загруженные прокси',
                );
              } else {
@@ -577,7 +603,7 @@ index ee18c96..727201a 100644
                problems.add('Подписка ${_hostOf(url)}: $e');
              }
            }
-@@ -663,6 +837,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -762,6 +940,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
      loading.value = true;
      String yaml;
      try {
@@ -588,7 +614,7 @@ index ee18c96..727201a 100644
        yaml = _buildYamlConfig();
      } on Object catch (e) {
        if (!mounted) return;
-@@ -740,6 +918,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -839,6 +1021,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
      loading.value = true;
      appController.setProfile(profile.copyWith(isUpdating: true));
      try {
@@ -599,7 +625,7 @@ index ee18c96..727201a 100644
        final yaml = _buildYamlConfig();
        final oldFile = await profile.getFile();
        final oldContent = await oldFile.readAsString();
-@@ -862,6 +1044,12 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -960,6 +1146,12 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
        providerUrl: _providerUrlController.text,
        providerInterval:
            int.tryParse(_providerIntervalController.text) ?? 86400,
