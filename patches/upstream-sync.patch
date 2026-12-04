@@ -1051,7 +1051,7 @@ index 6ff8cf66..c7cee46b 100644
 +    }
  }
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/MainActivity.kt b/android/app/src/main/kotlin/com/appshub/bettbox/MainActivity.kt
-index cacddf64..3457b4a0 100644
+index cacddf64..82fee688 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/MainActivity.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/MainActivity.kt
 @@ -5,6 +5,7 @@ import android.content.Context
@@ -1070,7 +1070,23 @@ index cacddf64..3457b4a0 100644
  import com.appshub.bettbox.services.BettboxVpnService
  import io.flutter.embedding.android.FlutterActivity
  import io.flutter.embedding.engine.FlutterEngine
-@@ -57,6 +59,36 @@ class MainActivity : FlutterActivity() {
+@@ -29,10 +31,15 @@ import java.io.ByteArrayInputStream
+ import java.io.ByteArrayOutputStream
+ import java.net.InetSocketAddress
+ import java.net.Socket
++import java.security.SecureRandom
++import java.security.cert.X509Certificate
+ import java.net.URI
+ import java.util.zip.GZIPInputStream
+ import javax.net.ssl.SSLContext
+ import javax.net.ssl.SSLSocket
++import javax.net.ssl.SSLSocketFactory
++import javax.net.ssl.TrustManager
++import javax.net.ssl.X509TrustManager
+ 
+ class MainActivity : FlutterActivity() {
+     companion object {
+@@ -57,6 +64,36 @@ class MainActivity : FlutterActivity() {
              installSplashScreen()
          }
          super.onCreate(savedInstanceState)
@@ -1107,7 +1123,7 @@ index cacddf64..3457b4a0 100644
      }
  
      override fun provideFlutterEngine(context: Context): FlutterEngine {
-@@ -73,13 +105,14 @@ class MainActivity : FlutterActivity() {
+@@ -73,13 +110,14 @@ class MainActivity : FlutterActivity() {
              GeneratedPluginRegistrant.registerWith(this)
              cache.put(MAIN_ENGINE_ID, this)
              GlobalState.flutterEngine = this
@@ -1123,6 +1139,50 @@ index cacddf64..3457b4a0 100644
              if (flutterEngine.plugins.get(plugin.javaClass) == null) {
                  flutterEngine.plugins.add(plugin)
              }
+@@ -247,6 +285,28 @@ class MainActivity : FlutterActivity() {
+         return input.readBytes()
+     }
+ 
++    // Доверяем любому сертификату: панели подписок нередко живут на
++    // IP-адресах за самоподписанными сертификатами (идиома request.dart —
++    // badCertificateCallback = true); подписка должна качаться всегда.
++    private fun permissiveSslFactory(): javax.net.ssl.SSLSocketFactory {
++        val trustAll = object : X509TrustManager {
++            override fun checkClientTrusted(
++                chain: Array<X509Certificate>?,
++                authType: String?,
++            ) {}
++
++            override fun checkServerTrusted(
++                chain: Array<X509Certificate>?,
++                authType: String?,
++            ) {}
++
++            override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
++        }
++        val context = SSLContext.getInstance("TLS")
++        context.init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
++        return context.socketFactory
++    }
++
+     private fun protectedFetchHttp(
+         url: String,
+         headers: Map<String, String>
+@@ -274,8 +334,12 @@ class MainActivity : FlutterActivity() {
+             plain.connect(InetSocketAddress(host, port), 20000)
+             plain.soTimeout = 30000
+             val sock: Socket = if (scheme == "https") {
+-                val factory = SSLContext.getDefault().socketFactory
+-                val ssl = factory.createSocket(plain, host, port, true) as SSLSocket
++                // Панели подписок нередко живут на IP-адресах за
++                // самоподписанными сертификатами — доверяем любому
++                // (идиома Dart-пути request.dart: badCertificateCallback
++                // = true): подписка должна качаться всегда.
++                val ssl = permissiveSslFactory()
++                    .createSocket(plain, host, port, true) as SSLSocket
+                 ssl.startHandshake()
+                 ssl
+             } else {
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/TempActivity.kt b/android/app/src/main/kotlin/com/appshub/bettbox/TempActivity.kt
 index 3b061190..c2ed97a3 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/TempActivity.kt
@@ -208089,10 +208149,18 @@ index abe557d8..3c275c77 100644
                if (res != true) return;
                await globalState.appController.handleClear();
 diff --git a/lib/views/generator_view.dart b/lib/views/generator_view.dart
-index ee18c96b..4d9b90b8 100644
+index ee18c96b..7f8ae70d 100644
 --- a/lib/views/generator_view.dart
 +++ b/lib/views/generator_view.dart
-@@ -121,9 +121,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -13,6 +13,7 @@ import 'package:bett_box/providers/providers.dart';
+ import 'package:bett_box/state.dart';
+ import 'package:bett_box/widgets/widgets.dart';
+ import 'package:dio/dio.dart';
++import 'package:dio/io.dart';
+ import 'package:material_ui/material_ui.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
+@@ -121,9 +122,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
      text: 'https://www.gstatic.com/generate_204',
    );
    final _mtuController = TextEditingController();
@@ -208102,7 +208170,173 @@ index ee18c96b..4d9b90b8 100644
    // DNS (раздел «7. DNS»): пустое поле = дефолт веб-генератора
    // (kDefaultDnsValues в buildConfig).
    final _defaultNsController = TextEditingController();
-@@ -856,7 +853,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -135,12 +133,27 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+     _kFieldProxyNs: _kDnsPresetDefault,
+   };
+ 
+-  final Dio _dio = Dio(
+-    BaseOptions(
+-      connectTimeout: const Duration(seconds: 15),
+-      receiveTimeout: const Duration(seconds: 20),
+-    ),
+-  );
++  // Панели подписок нередко живут на IP-адресах за самоподписанными
++  // сертификатами — доверяем любому (как в request.dart): подписка
++  // должна качаться всегда.
++  late final Dio _dio = _buildDio();
++
++  Dio _buildDio() {
++    final dio = Dio(
++      BaseOptions(
++        connectTimeout: const Duration(seconds: 15),
++        receiveTimeout: const Duration(seconds: 20),
++      ),
++    );
++    dio.httpClientAdapter = IOHttpClientAdapter(
++      createHttpClient: () {
++        final client = HttpClient();
++        client.badCertificateCallback = (_, _, _) => true;
++        return client;
++      },
++    );
++    return dio;
++  }
+ 
+   // Категории правил (универсальный дедуплицированный набор; «base»
+   // всегда включена и чекбокса не имеет — см. kSelectableCategories).
+@@ -330,19 +343,25 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+     return 'списков';
+   }
+ 
+-  Future<String> _fetchText(String url) async {
++  Future<String> _fetchText(
++    String url, {
++    Map<String, String>? headers,
++  }) async {
+     // Подмена клиента — настройка ПРИЛОЖЕНИЯ (Настройки → Общие →
+     // «Подмена клиента подписок»), генератор для неё отдельного UI не
+     // имеет. Включённая глобальная подмена действует и на скачивание
+-    // подписок здесь; выключенная — обычный clash-запрос.
+-    var headers = <String, String>{'User-Agent': 'clash.meta/1.19.0'};
+-    try {
+-      final globalSpoof = await SubSpoofStore.getGlobal();
+-      final spoofHeaders = await globalSpoof.resolveHeaders();
+-      if (spoofHeaders != null) {
+-        headers = spoofHeaders;
+-      }
+-    } catch (_) {}
++    // подписок здесь; выключенная — обычный clash-запрос. Явные
++    // заголовки (перебор отпечатков из _fetchSubscriptionText) сильнее.
++    if (headers == null) {
++      headers = <String, String>{'User-Agent': 'clash.meta/1.19.0'};
++      try {
++        final globalSpoof = await SubSpoofStore.getGlobal();
++        final spoofHeaders = await globalSpoof.resolveHeaders();
++        if (spoofHeaders != null) {
++          headers = spoofHeaders;
++        }
++      } catch (_) {}
++    }
+     await SpoofReport.write(
+       'ГЕНЕРАТОР | GET $url | UA: ${headers['User-Agent']} | '
+       'X-Hwid: ${headers['X-Hwid'] ?? 'НЕТ'}',
+@@ -402,6 +421,86 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+     return body;
+   }
+ 
++  // Заглушка панели «⛔ Все места для устройств заняты…»: единственная
++  // нода на 127.0.0.1:1 (URI-вариант) или socks5 127.0.0.1:1
++  // (clash-YAML-вариант). Полезной нагрузки нет — сигнал сменить
++  // отпечаток клиента.
++  bool _isStubProxies(List<Map<String, dynamic>> parsed) {
++    if (parsed.length != 1) return false;
++    final proxy = parsed.first;
++    final server = '${proxy['server'] ?? ''}'.toLowerCase();
++    final name = '${proxy['name'] ?? ''}';
++    return server == '127.0.0.1' ||
++        server == 'localhost' ||
++        name.contains('Все места');
++  }
++
++  // Скачивание подписки с перебором клиентских отпечатков. Панели
++  // (Remnawave, RU-бот-панели) отдают полный список узлов только
++  // «одобренным» клиентам: под чужим User-Agent возвращается заглушка
++  // «⛔ Все места…» с одной фейковой нодой — генератор показывал её как
++  // единственный узел подписки. Порядок кандидатов: включённая
++  // глобальная подмена → одобренные пресеты (Happ/v2RayTun/Incy) →
++  // нейтральный v2rayNG → обычный clash-запрос. Первый валидный список
++  // узлов возвращается; заглушки гонят перебор дальше.
++  Future<String> _fetchSubscriptionText(String url) async {
++    final candidates = <Map<String, String>>[];
++    try {
++      final globalSpoof = await SubSpoofStore.getGlobal();
++      final spoofHeaders = await globalSpoof.resolveHeaders();
++      if (spoofHeaders != null) candidates.add(spoofHeaders);
++    } catch (_) {}
++    for (final client in kSubSpoofClients.keys) {
++      try {
++        final spoofHeaders = await SubSpoof(client: client).resolveHeaders();
++        if (spoofHeaders == null) continue;
++        final duplicate = candidates.any(
++          (c) => c['User-Agent'] == spoofHeaders['User-Agent'],
++        );
++        if (!duplicate) candidates.add(spoofHeaders);
++      } catch (_) {}
++    }
++    candidates.add(<String, String>{'User-Agent': kSubSpoofFallbackUa});
++    candidates.add(<String, String>{'User-Agent': 'clash.meta/1.19.0'});
++
++    Object? firstError;
++    String? stubBody;
++    for (final headers in candidates) {
++      try {
++        final body = await _fetchText(url, headers: headers);
++        List<Map<String, dynamic>> parsed;
++        try {
++          parsed = parseSubscriptionBody(body);
++        } on Object {
++          parsed = const [];
++        }
++        if (parsed.isEmpty) {
++          // Не подписка (текст правил, страница) — отдаём как есть,
++          // диагностику сделает _parseSources.
++          return body;
++        }
++        if (!_isStubProxies(parsed)) {
++          await SpoofReport.write(
++              "  ПОДПИСКА: список узлов отдал клиент "
++              "'${headers['User-Agent']}' (перебор отпечатков)");
++          return body;
++        }
++        stubBody ??= body;
++      } on Object catch (e) {
++        firstError ??= e;
++      }
++    }
++    if (stubBody != null) {
++      throw Exception(
++        'панель отвечает заглушкой «Все места для устройств заняты» для '
++        'всех отпечатков — проверьте слоты устройств на панели или '
++        'перенесите X-Hwid рабочего клиента в настройку подмены',
++      );
++    }
++    throw firstError ??
++        Exception('не удалось скачать подписку: нет доступных отпечатков');
++  }
++
+   Future<void> _parseSources({bool fetchUrls = true}) async {
+     if (_parsing) return;
+     // ВАЖНО: строки локального текста сохраняются КАК ЕСТЬ (с отступами) —
+@@ -478,7 +577,7 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+       if (fetchUrls) {
+         for (final url in uniqueUrls) {
+           try {
+-            final body = await _fetchText(url);
++            final body = await _fetchSubscriptionText(url);
+             final parsed = parseSubscriptionBody(body);
+             if (parsed.isEmpty) {
+               problems.add('Подписка ${_hostOf(url)}: прокси не найдены');
+@@ -856,7 +955,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
        nameserver: _nameserverController.text,
        proxyServerNameserver: _proxyNsController.text,
        mtu: _mtuController.text.trim(),
@@ -208110,7 +208344,7 @@ index ee18c96b..4d9b90b8 100644
        providerMode: _providerMode,
        providerExclude: _providerExclude,
        providerUrl: _providerUrlController.text,
-@@ -944,7 +940,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -944,7 +1042,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
        'nameserver': _nameserverController.text,
        'proxyServerNameserver': _proxyNsController.text,
        'mtu': _mtuController.text,
@@ -208118,7 +208352,7 @@ index ee18c96b..4d9b90b8 100644
        'providerMode': _providerMode,
        'providerUrl': _providerUrlController.text,
        'providerInterval': _providerIntervalController.text,
-@@ -975,10 +970,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -975,10 +1072,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
        _proxyNsController.text =
            data['proxyServerNameserver']?.toString() ?? '';
        _mtuController.text = data['mtu']?.toString() ?? '';
@@ -208129,7 +208363,7 @@ index ee18c96b..4d9b90b8 100644
        _providerMode = data['providerMode'] == true;
        _providerUrlController.text = data['providerUrl']?.toString() ?? '';
        _providerIntervalController.text =
-@@ -1835,47 +1826,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -1835,47 +1928,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
                  helperText: 'Пусто — по умолчанию ядра',
                ),
              ),
