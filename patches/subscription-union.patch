@@ -1,0 +1,801 @@
+diff --git a/lib/generator/generator_core.dart b/lib/generator/generator_core.dart
+index 29b4db5..f3422dd 100644
+--- a/lib/generator/generator_core.dart
++++ b/lib/generator/generator_core.dart
+@@ -1359,7 +1359,16 @@ final RegExp _proxyLinkSchemeRe = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*://');
+ 
+ /// Парсит вставленный текст: INI-конфиг WG/AWG или список ссылок (по строке на
+ /// прокси). Возвращает список прокси-карт.
+-List<Map<String, dynamic>> parseManualInput(String? text) {
++///
++/// [droppedLog] — необязательный журнал отброшенного: строки, похожие на
++/// ссылки на прокси, но упавшие в парсере (непарсимый протокол, битый
++/// URI, нет узла/порта). Раньше всё это молча ловилось и терялось —
++/// «разбор по узлам» показывал меньше нод, чем вернул сервер. Теперь
++/// вызывающий может показать/записать причины (см. generator_view).
++List<Map<String, dynamic>> parseManualInput(
++  String? text, {
++  List<String>? droppedLog,
++}) {
+   final proxies = <Map<String, dynamic>>[];
+   if (text == null || text.trim().isEmpty) return proxies;
+ 
+@@ -1491,13 +1500,21 @@ List<Map<String, dynamic>> parseManualInput(String? text) {
+   // Ссылки разбираются ВСЕГДА, даже когда в тексте есть WG/AWG-INI.
+   // Раньше здесь была ветка if/else: при наличии [Interface] все ссылки
+   // из того же текста молча выбрасывались — конфиг «затирал» ноды,
+-  // добавленные ссылками/подпиской, а ссылки после конфига «не виделись».
++  // добавленные ссылками/подпиской, а ссылки после конфига «не видели».
+   for (final line in lines) {
+     try {
+       final proxy = parseProxyLink(line);
+       if (proxy['name'] != null) proxies.add(proxy);
+-    } on Object {
++    } on Object catch (e) {
+       // Строка не является ссылкой на прокси — пропускаем её.
++      // Похожие на ссылки (scheme://) строки попадают в журнал
++      // отброшенного: невидимая потеря нод хуже видимой.
++      if (droppedLog != null && _proxyLinkSchemeRe.hasMatch(line.trim())) {
++        droppedLog.add(
++          '${line.trim().substring(0, line.trim().length.clamp(0, 120))} '
++          '← ${e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '')}',
++        );
++      }
+     }
+   }
+   return proxies;
+@@ -1709,7 +1726,12 @@ void _stripIpv6FromProxy(Map<String, dynamic> proxy) {
+ }
+ 
+ /// Достаёт список прокси из разобранного YAML-документа.
+-List<Map<String, dynamic>> _extractYamlProxies(dynamic doc) {
++/// Элементы без type/server (битые, инфо-ноды) пропускаются; при
++/// переданном [droppedLog] причина попадает в журнал отброшенного.
++List<Map<String, dynamic>> _extractYamlProxies(
++  dynamic doc, {
++  List<String>? droppedLog,
++}) {
+   if (doc is! YamlMap || doc['proxies'] is! YamlList) {
+     throw _YamlNoProxiesException('в YAML нет списка proxies');
+   }
+@@ -1723,6 +1745,10 @@ List<Map<String, dynamic>> _extractYamlProxies(dynamic doc) {
+         map['name'] ??= 'proxy';
+         _stripIpv6FromProxy(map);
+         out.add(map);
++      } else if (droppedLog != null) {
++        droppedLog.add(
++          'yaml-элемент без type/server: ${map.toString().substring(0, map.toString().length.clamp(0, 120))}',
++        );
+       }
+     }
+   }
+@@ -1736,7 +1762,10 @@ List<Map<String, dynamic>> _extractYamlProxies(dynamic doc) {
+ /// каждый ОТДЕЛЬНО (с якорной преамбулой). Спасает конфиги с дубликатами
+ /// ключей (два блока proxies после склейки/апдейта), где package:yaml
+ /// отказывается парсить документ целиком.
+-List<Map<String, dynamic>> _salvageProxyItems(String text) {
++List<Map<String, dynamic>> _salvageProxyItems(
++  String text, {
++  List<String>? droppedLog,
++}) {
+   final lines = text.split('\n');
+   final keyProxies = RegExp(r'^proxies\s*:\s*(#.*)?$');
+   final anchorDef = RegExp(r'^[^\s#-][^:]*:\s*&\S+');
+@@ -1816,8 +1845,9 @@ List<Map<String, dynamic>> _salvageProxyItems(String text) {
+             }
+           }
+         }
+-      } on Object {
+-        // битый элемент — пропускаем
++      } on Object catch (e) {
++        // битый элемент — пропускаем, но не молча
++        droppedLog?.add('битый yaml-элемент: $e');
+       }
+     }
+     i = j - 1;
+@@ -1831,7 +1861,10 @@ List<Map<String, dynamic>> _salvageProxyItems(String text) {
+ /// табы, умные кавычки), затем удаление мусорных строк перед YAML, затем
+ /// хирургия дубликатов ключей, затем мультидокументный разбор. Если не
+ /// помогло ничего — бросает ошибку С ДЕТАЛЯМИ package:yaml (строка/столбец).
+-List<Map<String, dynamic>> parseYamlSubscription(String text) {
++List<Map<String, dynamic>> parseYamlSubscription(
++  String text, {
++  List<String>? droppedLog,
++}) {
+   final sanitized = _sanitizeYamlText(text);
+   final repaired = _repairBrokenLines(sanitized);
+   final variants = <String>[sanitized];
+@@ -1850,7 +1883,7 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
+     var current = variant;
+     for (var attempt = 0; attempt < 10; attempt++) {
+       try {
+-        return _extractYamlProxies(loadYaml(current));
++        return _extractYamlProxies(loadYaml(current), droppedLog: droppedLog);
+       } on _YamlNoProxiesException {
+         rethrow;
+       } on Object catch (e) {
+@@ -1859,7 +1892,7 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
+         // спасение по-элементно, затем хирургия (удаление раннего дубля).
+         if (e.toString().contains('Duplicate mapping key') ||
+             e.toString().contains('Only expected one document')) {
+-          final salvaged = _salvageProxyItems(current);
++          final salvaged = _salvageProxyItems(current, droppedLog: droppedLog);
+           if (salvaged.isNotEmpty) return salvaged;
+         }
+         final patched = _removeEarlierDuplicateLine(current, e);
+@@ -1871,7 +1904,7 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
+     try {
+       final merged = <Map<String, dynamic>>[];
+       for (final doc in loadYamlStream(current)) {
+-        merged.addAll(_extractYamlProxies(doc));
++        merged.addAll(_extractYamlProxies(doc, droppedLog: droppedLog));
+       }
+       if (merged.isNotEmpty) return merged;
+     } on Object {
+@@ -1885,7 +1918,13 @@ List<Map<String, dynamic>> parseYamlSubscription(String text) {
+ }
+ 
+ /// Разбирает тело подписки: clash-YAML, base64 (v2ray) или список ссылок.
+-List<Map<String, dynamic>> parseSubscriptionBody(String body) {
++/// [droppedLog] — необязательный журнал отброшенного (см. parseManualInput
++/// и _extractYamlProxies): строки/элементы, которые сервер прислал, но
++/// парсер разобрать не смог.
++List<Map<String, dynamic>> parseSubscriptionBody(
++  String body, {
++  List<String>? droppedLog,
++}) {
+   final trimmed = body.trim();
+   if (trimmed.isEmpty) {
+     throw Exception('сервер вернул пустой ответ');
+@@ -1906,19 +1945,19 @@ List<Map<String, dynamic>> parseSubscriptionBody(String body) {
+   }
+   // Clash YAML (в т.ч. с мусором до/после — parseYamlSubscription сам справится)
+   if (RegExp(r'^\s*proxies\s*:', multiLine: true).hasMatch(trimmed)) {
+-    return parseYamlSubscription(trimmed);
++    return parseYamlSubscription(trimmed, droppedLog: droppedLog);
+   }
+   // Base64 (v2ray-подписка)
+   final decoded = tryDecodeBase64(trimmed);
+   if (decoded != null) {
+     if (RegExp(r'proxies\s*:').hasMatch(decoded)) {
+-      return parseYamlSubscription(decoded);
++      return parseYamlSubscription(decoded, droppedLog: droppedLog);
+     }
+-    final inner = parseManualInput(decoded);
++    final inner = parseManualInput(decoded, droppedLog: droppedLog);
+     if (inner.isNotEmpty) return inner;
+   }
+   // Простой список ссылок
+-  final direct = parseManualInput(trimmed);
++  final direct = parseManualInput(trimmed, droppedLog: droppedLog);
+   if (direct.isNotEmpty) return direct;
+   throw Exception('не удалось распознать содержимое (нет proxies или ссылок)');
+ }
+@@ -1976,6 +2015,57 @@ void ensureUniqueNames(List<Map<String, dynamic>> proxies) {
+   }
+ }
+ 
++// ---------------- Union подписок с разных UA ----------------
++
++/// UA, под которым панели отдают ПОЛНЫЙ список нод. Панели режут
++/// подписку по User-Agent: v2ray-семейству (и подменным пресетам
++/// приложения — Happ/v2RayTun/Incy) отдаётся список без части
++/// протоколов (наблюдение: у RU-панели пропадал tuic-узел), sing-box —
++/// список без vless-транспорта xhttp. clash-семейству отдаётся полный
++/// clash-YAML. Константа — единая точка правки, если у конкретной
++/// панели полный список под другим UA (кастомный UA в настройках
++/// подмены перекрывает его при скачивании, но не в probe — probe
++/// всегда сверяет подменный UA с этим).
++const String kGeneratorFullListUa = 'clash.meta/1.19.0';
++
++/// Ключ идентичности ноды для union списков, скачанных под разными
++/// UA: тип + сервер + порт + имя. Имя входит намеренно: панель за
++/// одним адресом может прятать разные выходы под разными ярлыками
++/// (см. uniqueProxies). Учётные данные (uuid/password) в ключ НЕ
++/// входят: панели привязывают их к устройству и выдают РАЗНЫЕ
++/// значения одного и того же узла под разными device-отпечатками
++/// (наблюдение: один и тот же vless-узел под тремя подменными
++/// пресетами пришёл с тремя разными uuid). Ключ с учёткой развёл бы
++/// каждую ноду на дубликаты; при совпадении ключа побеждает список
++/// primary — его учётка привязана к выбранному пользователем клиенту.
++String proxyIdentityKey(Map<String, dynamic> p) {
++  return '${p['type']}|${p['server']}|${p['port']}|${p['name']}';
++}
++
++/// Union двух списков нод, полученных с разными UA. Порядок: сначала
++/// все ноды primary (как есть, с возможными внутренними дубликатами —
++/// их убирает uniqueProxies), затем из secondary только те, чей ключ
++/// [proxyIdentityKey] ещё не встречался. Так подменный список
++/// сохраняет свой порядок, а из полного списка добавляются только
++/// потерянные панелью ноды.
++List<Map<String, dynamic>> unionProxyLists(
++  List<Map<String, dynamic>> primary,
++  List<Map<String, dynamic>> secondary,
++) {
++  final seen = <String>{};
++  for (final p in primary) {
++    seen.add(proxyIdentityKey(p));
++  }
++  final out = List.of(primary);
++  for (final p in secondary) {
++    final k = proxyIdentityKey(p);
++    if (seen.contains(k)) continue;
++    seen.add(k);
++    out.add(p);
++  }
++  return out;
++}
++
+ // ---------------- Сборка конфига ----------------
+ 
+ class GeneratorChains {
+@@ -2007,11 +2097,23 @@ class GeneratorParams {
+   /// ноды. Пусто — фильтра нет.
+   final String providerExclude;
+   final int providerInterval;
++  /// Provider-режим: свой User-Agent основного провайдера. Заполняется
++  /// probe-сверкой на этапе сборки: если панель под подменным UA режет
++  /// список (обнаружено сравнение с kGeneratorFullListUa), провайдер
++  /// получает собственный header с полным UA — state.dart уважает свой
++  /// header и НЕ вписывает туда подмену. Пусто — провайдер без своего
++  /// UA (подмена инжектируется при применении профиля, как раньше).
++  final String providerUa;
++  /// UA-решения для подписок резерва: url → User-Agent. Аналог
++  /// [providerUa] для раздела 8; отсутствие url в карте — без своего UA.
++  final Map<String, String> reserveUas;
+   // Заголовки подмены клиента (UA / X-Hwid / device) в параметры
+-  // генератора НЕ входят: подмена — настройка приложения
++  // генератора НЕ входят как ДЕФОЛТ: подмена — настройка приложения
+   // (Настройки → Общие → «Подмена клиента подписок»), применяется
+   // ко всем http-провайдерам при применении профиля (state.dart) и к
+   // клиентским скачиваниям подписок (request.dart / profile.dart).
++  // Исключение — поля выше: явное probe-решение «панель режет список
++  // под подменным UA», свой header уважается state.dart.
+   final List<Map<String, dynamic>> proxies;
+   final List<List<String>> chains;
+   /// Включённые категории правил (см. kSelectableCategories); «base»
+@@ -2043,6 +2145,8 @@ class GeneratorParams {
+     this.providerUrl = '',
+     this.providerExclude = '',
+     this.providerInterval = 86400,
++    this.providerUa = '',
++    this.reserveUas = const {},
+     required this.proxies,
+     this.chains = const [],
+     this.ruleCategories = kSelectableCategories,
+@@ -2093,6 +2197,8 @@ Map<String, dynamic> generatorParamsToJson(GeneratorParams p) => {
+   'providerExclude': p.providerExclude,
+   'providerUrl': p.providerUrl,
+   'providerInterval': p.providerInterval,
++  'providerUa': p.providerUa,
++  'reserveUas': p.reserveUas,
+   'proxies': p.proxies,
+   'chains': p.chains,
+   'ruleCategories': p.ruleCategories,
+@@ -2144,6 +2250,11 @@ GeneratorParams generatorParamsFromJson(Map<String, dynamic> json) {
+     providerExclude: json['providerExclude'] as String? ?? '',
+     providerUrl: json['providerUrl'] as String? ?? '',
+     providerInterval: json['providerInterval'] as int? ?? 86400,
++    providerUa: json['providerUa'] as String? ?? '',
++    reserveUas: json['reserveUas'] is Map
++        ? (json['reserveUas'] as Map)
++              .map((k, v) => MapEntry('$k', '$v'))
++        : const {},
+     proxies: _jsonMapList(json['proxies']),
+     chains: _jsonStrListList(json['chains']),
+     ruleCategories: _jsonStrList(json['ruleCategories']),
+@@ -2431,12 +2542,19 @@ String buildConfig(GeneratorParams p) {
+       // exclude-filter: regex по имени ноды; совпавшие выкидываются
+       // ещё на разборе подписки (мусор, инфо-ноды, «剩余/expire» и т.п.).
+       final exclude = (sub['exclude'] ?? '').trim();
++      // UA-решение probe-сверки (как providerUa): панель режет список
++      // под подменным UA — подписке резерва вписан свой полный UA.
++      final reserveUa = (p.reserveUas[url] ?? '').trim();
+       reserveProviders[name] = <String, dynamic>{
+         'type': 'http',
+         'url': url,
+         'interval': parsed != null && parsed > 0 ? parsed : 86400,
+         'path': './provider/reserve_$name.yaml',
+         if (exclude.isNotEmpty) 'exclude-filter': exclude,
++        if (reserveUa.isNotEmpty)
++          'header': {
++            'User-Agent': [reserveUa],
++          },
+         // Аналогично основному провайдеру: выравнивает поведение
+         // панелей с self-signed сертификатами между режимами.
+         'override': {'skip-cert-verify': true},
+@@ -2699,6 +2817,11 @@ String buildConfig(GeneratorParams p) {
+     if (p.providerUrl.trim().isEmpty) {
+       throw Exception('Введите URL подписки в формате YAML.');
+     }
++    // providerUa — probe-решение сборки (см. generator_view): если панель
++    // под подменным UA отдаёт урезанный список, провайдеру вписан свой
++    // header с полным UA. Свой header уважается state.dart (patchRawConfig):
++    // подмена туда НЕ вписывается, ядро качает подписку полным UA.
++    final providerUa = p.providerUa.trim();
+     config['proxy-providers'] = {
+       'subscription': {
+         'type': 'http',
+@@ -2715,9 +2838,14 @@ String buildConfig(GeneratorParams p) {
+         // выравнивает поведение с статическим режимом.
+         'override': {'skip-cert-verify': true},
+         'health-check': {'enable': true, 'url': urlTest, 'interval': 600},
+-        // Заголовки подмены клиента (UA/X-Hwid/device) сюда не пишутся:
+-        // они применяются на уровне приложения ко всем http-провайдерам
+-        // при каждом применении профиля (state.dart, patchRawConfig).
++        if (providerUa.isNotEmpty)
++          'header': {
++            'User-Agent': [providerUa],
++          },
++        // Заголовки подмены клиента (UA/X-Hwid/device) сюда при пустом
++        // providerUa не пишутся: они применяются на уровне приложения
++        // ко всем http-провайдерам при каждом применении профиля
++        // (state.dart, patchRawConfig).
+       },
+     };
+   } else {
+diff --git a/lib/views/generator_view.dart b/lib/views/generator_view.dart
+index ee18c96..727201a 100644
+--- a/lib/views/generator_view.dart
++++ b/lib/views/generator_view.dart
+@@ -172,6 +172,14 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+   // Кэш разобранных подписок (URL -> прокси): правки локального текста и
+   // неудачные обновления не должны «стирать» уже скачанные ноды.
+   final Map<String, List<Map<String, dynamic>>> _fetchedProxies = {};
++
++  // Probe-решения union (URL -> полный UA): панель под подменным UA
++  // отдала МЕНЬШЕ нод, чем под kGeneratorFullListUa, — при сборке
++  // конфига провайдеру/подписке резерва вписывается свой header с
++  // полным UA (state.dart уважает свой header провайдера и подмену
++  // туда не вписывает). Нет URL в карте — подмена применяется как
++  // раньше; поведение без probe не меняется.
++  final Map<String, String> _fullListUaByUrl = {};
+   final List<List<String>> _chains = [];
+   bool _parsing = false;
+   List<String> _problems = const [];
+@@ -269,6 +277,20 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+     // (шаблон = сборка с нуля), пересборка же восстанавливает их из
+     // маркера. Работает и для providerMode — до её early-return.
+     _providerExclude = params.providerExclude;
++    // UA-решения probe-сверки из маркера: пересборка не гоняет probe
++    // повторно, конфиг собирается с теми же заголовками провайдеров.
++    if (params.providerUa.isNotEmpty) {
++      _fullListUaByUrl[params.providerUrl.trim()] = params.providerUa;
++    } else {
++      _fullListUaByUrl.remove(params.providerUrl.trim());
++    }
++    for (final entry in params.reserveUas.entries) {
++      if (entry.value.isNotEmpty) {
++        _fullListUaByUrl[entry.key.trim()] = entry.value;
++      } else {
++        _fullListUaByUrl.remove(entry.key.trim());
++      }
++    }
+     if (params.providerMode) return;
+     // _lastParsedText обновляем ДО смены текста: слушатель
+     // _onLinksChanged сработает синхронно и не запланирует разбор.
+@@ -330,19 +352,30 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+     return 'списков';
+   }
+ 
+-  Future<String> _fetchText(String url) async {
++  Future<String> _fetchText(
++    String url, {
++    String? uaOverride,
++    bool withSpoof = true,
++  }) async {
+     // Подмена клиента — настройка ПРИЛОЖЕНИЯ (Настройки → Общие →
+     // «Подмена клиента подписок»), генератор для неё отдельного UI не
+     // имеет. Включённая глобальная подмена действует и на скачивание
+     // подписок здесь; выключенная — обычный clash-запрос.
++    // uaOverride — принудительный UA probe-сверки (kGeneratorFullListUa):
++    // запрос идёт ровно как обычный clash-клиент, без device-заголовков
++    // и X-Hwid подмены (withSpoof: false).
+     var headers = <String, String>{'User-Agent': 'clash.meta/1.19.0'};
+-    try {
+-      final globalSpoof = await SubSpoofStore.getGlobal();
+-      final spoofHeaders = await globalSpoof.resolveHeaders();
+-      if (spoofHeaders != null) {
+-        headers = spoofHeaders;
+-      }
+-    } catch (_) {}
++    if (uaOverride != null && uaOverride.isNotEmpty) {
++      headers = {'User-Agent': uaOverride};
++    } else if (withSpoof) {
++      try {
++        final globalSpoof = await SubSpoofStore.getGlobal();
++        final spoofHeaders = await globalSpoof.resolveHeaders();
++        if (spoofHeaders != null) {
++          headers = spoofHeaders;
++        }
++      } catch (_) {}
++    }
+     await SpoofReport.write(
+       'ГЕНЕРАТОР | GET $url | UA: ${headers['User-Agent']} | '
+       'X-Hwid: ${headers['X-Hwid'] ?? 'НЕТ'}',
+@@ -402,6 +435,74 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+     return body;
+   }
+ 
++  /// Probe-сверка имеет смысл, только когда подменный UA отличается от
++  /// полного: под «clash.meta» панель и так отдаёт полный список, второй
++  /// запрос был бы дублем. Ошибки глушим — «нет подмены» = не сверять.
++  Future<bool> _fullListProbeUseful() async {
++    try {
++      final globalSpoof = await SubSpoofStore.getGlobal();
++      final spoofHeaders = await globalSpoof.resolveHeaders();
++      final ua = spoofHeaders?['User-Agent']?.trim() ?? '';
++      return ua.isNotEmpty && ua != kGeneratorFullListUa;
++    } on Object {
++      return false;
++    }
++  }
++
++  /// Probe-решения для provider-режима (раздел 9) и подписок резерва
++  /// (раздел 8): их URL не проходят через «Разобрать» (раздел 1), поэтому
++  /// перед сборкой конфига каждый URL сверяется с полным UA. Уже решённые
++  /// URL не скачиваются повторно. Ошибки не блокируют сборку — без
++  /// решения провайдер работает как раньше (подмена инжектируется при
++  /// применении профиля).
++  Future<void> _ensureFullListDecisions() async {
++    final urls = <String>{};
++    if (_providerMode) {
++      final u = _providerUrlController.text.trim();
++      if (u.startsWith('http://') || u.startsWith('https://')) urls.add(u);
++    }
++    if (_reserveEnabled) {
++      for (final sub in _reserveSubs) {
++        final u = (sub['url']?.text ?? '').trim();
++        if (u.startsWith('http://') || u.startsWith('https://')) urls.add(u);
++      }
++    }
++    for (final url in urls) {
++      if (_fullListUaByUrl.containsKey(url)) continue;
++      try {
++        if (!await _fullListProbeUseful()) break;
++        final body = await _fetchText(url);
++        final parsed = parseSubscriptionBody(body);
++        var decided = false;
++        try {
++          final fullBody = await _fetchText(
++            url,
++            uaOverride: kGeneratorFullListUa,
++            withSpoof: false,
++          );
++          final fullParsed = parseSubscriptionBody(fullBody);
++          if (fullParsed.length > parsed.length) {
++            _fullListUaByUrl[url] = kGeneratorFullListUa;
++            decided = true;
++            await SpoofReport.write(
++              'ГЕНЕРАТОР | probe ${_hostOf(url)}: под текущим UA '
++              '${parsed.length} узлов, под $kGeneratorFullListUa — '
++              '${fullParsed.length} → провайдер получает полный UA',
++            );
++          }
++        } on Object {
++          await SpoofReport.write(
++            'ГЕНЕРАТОР | probe ${_hostOf(url)}: полный UA недоступен — '
++            'остаётся подмена',
++          );
++        }
++        if (!decided) _fullListUaByUrl.remove(url);
++      } on Object {
++        _fullListUaByUrl.remove(url);
++      }
++    }
++  }
++
+   Future<void> _parseSources({bool fetchUrls = true}) async {
+     if (_parsing) return;
+     // ВАЖНО: строки локального текста сохраняются КАК ЕСТЬ (с отступами) —
+@@ -479,7 +580,58 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+         for (final url in uniqueUrls) {
+           try {
+             final body = await _fetchText(url);
+-            final parsed = parseSubscriptionBody(body);
++            final dropped = <String>[];
++            var parsed = parseSubscriptionBody(body, droppedLog: dropped);
++            // Probe-сверка с полным UA: панели режут подписку по
++            // User-Agent (v2ray-семейству и подменным пресетам — без
++            // части протоколов). Скачиваем тот же URL обычным
++            // clash-UA и добавляем недостающие ноды. Решение
++            // запоминается: при сборке конфига провайдер/резерв
++            // получит свой header с полным UA.
++            var fullCount = 0;
++            try {
++              if (await _fullListProbeUseful()) {
++                final fullBody = await _fetchText(
++                  url,
++                  uaOverride: kGeneratorFullListUa,
++                  withSpoof: false,
++                );
++                final fullParsed = parseSubscriptionBody(fullBody);
++                fullCount = fullParsed.length;
++                if (fullParsed.isNotEmpty) {
++                  final before = parsed.length;
++                  parsed = unionProxyLists(parsed, fullParsed);
++                  final added = parsed.length - before;
++                  if (added > 0) {
++                    _fullListUaByUrl[url] = kGeneratorFullListUa;
++                    problems.add(
++                      'Подписка ${_hostOf(url)}: панель отдала $before узлов '
++                      'под текущим UA и $fullCount под $kGeneratorFullListUa — '
++                      'добавлены недостающие ($added).',
++                    );
++                  }
++                }
++              }
++            } on Object catch (e) {
++              await SpoofReport.write(
++                'ГЕНЕРАТОР | probe $kGeneratorFullListUa для '
++                '${_hostOf(url)} не удался: $e — работаем на подменном списке',
++              );
++            }
++            if (!_fullListUaByUrl.containsKey(url)) {
++              _fullListUaByUrl.remove(url);
++            }
++            if (dropped.isNotEmpty) {
++              await SpoofReport.write(
++                'ГЕНЕРАТОР | ${_hostOf(url)} | парсер отбросил '
++                '${dropped.length} строк(и):\n  '
++                '${dropped.join('\n  ')}',
++              );
++              problems.add(
++                'Подписка ${_hostOf(url)}: парсер отбросил '
++                '${dropped.length} строк(и) — причины в журнале подмены',
++              );
++            }
+             if (parsed.isEmpty) {
+               problems.add('Подписка ${_hostOf(url)}: прокси не найдены');
+               continue;
+@@ -497,6 +649,28 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+                 'загруженные прокси',
+               );
+             } else {
++              // Последний шанс: полный UA. Панель могла отказать именно
++              // подменному клиенту (HWID/device-заголовки) — тогда
++              // обычный clash-запрос проходит, и подписка не теряется.
++              try {
++                final fullBody = await _fetchText(
++                  url,
++                  uaOverride: kGeneratorFullListUa,
++                  withSpoof: false,
++                );
++                final fullParsed = parseSubscriptionBody(fullBody);
++                if (fullParsed.isNotEmpty) {
++                  _fetchedProxies[url] = fullParsed;
++                  _fullListUaByUrl[url] = kGeneratorFullListUa;
++                  collected.addAll(fullParsed);
++                  problems.add(
++                    'Подписка ${_hostOf(url)}: $e — скачано резервным '
++                    'UA $kGeneratorFullListUa '
++                    '(${fullParsed.length} узлов)',
++                  );
++                  continue;
++                }
++              } on Object {}
+               problems.add('Подписка ${_hostOf(url)}: $e');
+             }
+           }
+@@ -663,6 +837,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+     loading.value = true;
+     String yaml;
+     try {
++      // Probe-сверка подписок (разделы 8/9) с полным UA: панели, режущие
++      // список под подменным UA, получают провайдера с собственным
++      // header — ядро скачает все ноды (см. _ensureFullListDecisions).
++      await _ensureFullListDecisions();
+       yaml = _buildYamlConfig();
+     } on Object catch (e) {
+       if (!mounted) return;
+@@ -740,6 +918,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+     loading.value = true;
+     appController.setProfile(profile.copyWith(isUpdating: true));
+     try {
++      // Probe-сверка подписок (разделы 8/9) с полным UA — как в
++      // _createProfile: решения сохраняются в params и переживают
++      // «Пересобрать» через маркер.
++      await _ensureFullListDecisions();
+       final yaml = _buildYamlConfig();
+       final oldFile = await profile.getFile();
+       final oldContent = await oldFile.readAsString();
+@@ -862,6 +1044,12 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+       providerUrl: _providerUrlController.text,
+       providerInterval:
+           int.tryParse(_providerIntervalController.text) ?? 86400,
++      // Probe-решение union: панель режет список под подменным UA —
++      // провайдеру вписан свой полный UA (state.dart уважает свой header).
++      providerUa: _providerMode
++          ? (_fullListUaByUrl[_providerUrlController.text.trim()] ?? '')
++          : '',
++      reserveUas: Map.of(_fullListUaByUrl),
+       reserveEnabled: _reserveEnabled,
+       reserveSubscriptions: _reserveSubs
+           .map(
+diff --git a/test/models/generator_sub_union_test.dart b/test/models/generator_sub_union_test.dart
+new file mode 100644
+index 0000000..5e298bf
+--- /dev/null
++++ b/test/models/generator_sub_union_test.dart
+@@ -0,0 +1,181 @@
++// Тесты union-пайплайна подписок генератора (Задание 1):
++//  - панель режет список по User-Agent: подменные пресеты (v2ray-семейство)
++//    получают 4 из 5 нод (нет TUIC), clash-UA — полный clash-YAML;
++//  - parseSubscriptionBody обязан разобрать оба формата без потерь;
++//  - unionProxyLists добавляет только недостающие ноды, порядок сохраняется;
++//  - parseManualInput больше не молчит: непарсимые ссылки попадают
++//    в droppedLog.
++// Фикстуры — реальные тела подписки (base64 v2ray-формата и clash-YAML).
++import 'package:bett_box/generator/generator_core.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++const _kBase64FourNodes =
++    'aHlzdGVyaWEyOi8vNWh1T3JRY0txTnJZajNJc0w1Uk04VGFJc3FUU21KMUFAOTQuMTgzLjIwOC4xNTY6NDQzLz9vYmZzPXNhbGFtYW5kZXImb2Jmcy1wYXNzd29yZD03dllNMjlramhEMFJldEY2SThkVVhrSkUjSHlzdGVyaWEyCnZsZXNzOi8vYTI4YzFmODgtYmFhNS00ZDUzLTg2MzYtZTA0MDgzNWFlMzdmQDk0LjE4My4yMDguMTU2OjIwNTM/ZW5jcnlwdGlvbj1ub25lJmZwPWNocm9tZSZwYXRoPSUyRmszYnBoYzM0eHQmc2VjdXJpdHk9dGxzJnR5cGU9d3MjVkxFU1MlMjBXUwp2bGVzczovL2EyOGMxZjg4LWJhYTUtNGQ1My04NjM2LWUwNDA4MzVhZTM3ZkA5NC4xODMuMjA4LjE1NjoyMDk2P2VuY3J5cHRpb249bWxrZW03Njh4MjU1MTlwbHVzLm5hdGl2ZS4xcnR0LjVqM1ljUlNKVUgyS2FfbDRZM004UldEYTJjWk9KLWdrcFhxdHFiMFFJaGcmZnA9Y2hyb21lJm1vZGU9c3RyZWFtLW9uZSZwYXRoPSUyRmNtNjlrcjBjMGImcGJrPTh5VGlSQ21yRzZERzdUT1hhRjh3ZG9ucVhFV1lBZmFEQkVJRk5aZ1dkMXcmc2VjdXJpdHk9cmVhbGl0eSZzaWQ9YTlkYjFlODEmc25pPXd3dy5taWNyb3NvZnQuY29tJnR5cGU9eGh0dHAjVkxFU1MlMjBQUQp2bGVzczovL2EyOGMxZjg4LWJhYTUtNGQ1My04NjM2LWUwNDA4MzVhZTM3ZkA5NC4xODMuMjA4LjE1NjoyMDg3P2VuY3J5cHRpb249bm9uZSZmcD1jaHJvbWUmbW9kZT1wYWNrZXQtdXAmcGF0aD0lMkYyYnVmcXpybGphJnNlY3VyaXR5PXRscyZ0eXBlPXhodHRwI1ZMRVNTJTIwQ0RO';
++
++const _kYamlFiveNodes = '''
++proxies:
++  - name: Hysteria2
++    type: hysteria2
++    server: 94.183.208.156
++    port: 443
++    alpn:
++      - h3
++    obfs: salamander
++    obfs-password: 7vYM29kjhD0RetF6I8dUXkJE
++    password: qpqg6ANevJuqDfBy3HIY4Q1zwCph2nNt
++  - name: TUIC
++    type: tuic
++    server: 94.183.208.156
++    port: 8443
++    alpn:
++      - h3
++    congestion-controller: bbr
++    password: qpqg6ANevJuqDfBy3HIY4Q1zwCph2nNt
++    udp-relay-mode: native
++    uuid: 5725db02-8a32-4e11-99be-bda4316cc0bf
++  - name: VLESS WS
++    type: vless
++    server: 94.183.208.156
++    port: 2053
++    client-fingerprint: chrome
++    network: ws
++    tls: true
++    udp: true
++    uuid: 5725db02-8a32-4e11-99be-bda4316cc0bf
++    ws-opts:
++      path: /k3bphc34xt
++  - name: VLESS PQ
++    type: vless
++    server: 94.183.208.156
++    port: 2096
++    client-fingerprint: chrome
++    encryption: mlkem768x25519plus.native.1rtt.5j3YcRSJUH2Ka_l4Y3M8RWDa2cZOJ-gkpXqtqb0QIhg
++    network: xhttp
++    reality-opts:
++      public-key: 8yTiRCmrG6DG7TOXaF8wdonqXEWYAfaDBEIFNZgWd1w
++      short-id: a9db1e81
++    servername: www.microsoft.com
++    tls: true
++    udp: true
++    uuid: 5725db02-8a32-4e11-99be-bda4316cc0bf
++    xhttp-opts:
++      mode: stream-one
++      path: /cm69kr0c0b
++  - name: VLESS CDN
++    type: vless
++    server: 94.183.208.156
++    port: 2087
++    client-fingerprint: chrome
++    network: xhttp
++    tls: true
++    udp: true
++    uuid: 5725db02-8a32-4e11-99be-bda4316cc0bf
++    xhttp-opts:
++      mode: packet-up
++      path: /2bufqzrlja
++''';
++
++void main() {
++  group('parseSubscriptionBody: подменный формат (base64, панель режет TUIC)', () {
++    test('4 ноды без потерь, ничего не отброшено', () {
++      final dropped = <String>[];
++      final nodes = parseSubscriptionBody(_kBase64FourNodes, droppedLog: dropped);
++      expect(nodes, hasLength(4));
++      expect(dropped, isEmpty);
++      final types = nodes.map((n) => n['type']).toSet();
++      expect(types, containsAll(['hysteria2', 'vless']));
++      // Reality/xhttp/ML-KEM нода дошла до конфига
++      final pq = nodes.firstWhere((n) => n['name'] == 'VLESS PQ');
++      expect(pq['network'], 'xhttp');
++      expect((pq['reality-opts'] as Map)['public-key'], isNotEmpty);
++      // TUIC в этом теле отсутствует — так отдаёт панель под v2ray-UA
++      expect(nodes.any((n) => n['type'] == 'tuic'), isFalse);
++    });
++  });
++
++  group('parseSubscriptionBody: clash-YAML (полный список)', () {
++    test('все 5 нод, включая TUIC', () {
++      final dropped = <String>[];
++      final nodes = parseYamlSubscription(_kYamlFiveNodes, droppedLog: dropped);
++      expect(nodes, hasLength(5));
++      expect(dropped, isEmpty);
++      expect(nodes.any((n) => n['type'] == 'tuic'), isTrue);
++    });
++  });
++
++  group('unionProxyLists: union по UA закрывает потерю панели', () {
++    test('4 подменных + полный список = 5, порядок подменного сохранён', () {
++      final spoofParsed = parseSubscriptionBody(_kBase64FourNodes);
++      final fullParsed = parseYamlSubscription(_kYamlFiveNodes);
++      expect(spoofParsed, hasLength(4));
++      expect(fullParsed, hasLength(5));
++
++      final union = unionProxyLists(spoofParsed, fullParsed);
++      expect(union, hasLength(5));
++      // Первые 4 — в порядке подменного списка
++      expect(union.take(4).map((n) => n['name']), spoofParsed.map((n) => n['name']));
++      // Добавилась ровно TUIC
++      final added = union.skip(4).toList();
++      expect(added, hasLength(1));
++      expect(added.first['type'], 'tuic');
++      // Повторный union идемпотентен
++      final union2 = unionProxyLists(union, fullParsed);
++      expect(union2, hasLength(5));
++    });
++
++    test('ноды с одинаковым сервером, но разными именами не схлопываются', () {
++      final a = {
++        'name': 'A',
++        'type': 'vless',
++        'server': '1.2.3.4',
++        'port': 443,
++        'uuid': 'u1',
++      };
++      final b = {
++        'name': 'B',
++        'type': 'vless',
++        'server': '1.2.3.4',
++        'port': 443,
++        'uuid': 'u1',
++      };
++      final union = unionProxyLists([a], [b]);
++      expect(union, hasLength(2));
++    });
++  });
++
++  group('droppedLog: отброшенное больше не молчит', () {
++    test('непарсимая ссылка попадает в журнал отброшенного', () {
++      final dropped = <String>[];
++      final nodes = parseManualInput(
++        'tuic2://bad-scheme-node\n'
++        'vless://00000000-0000-0000-0000-000000000000@1.2.3.4:443?security=reality#OK',
++        droppedLog: dropped,
++      );
++      // Валидная ссылка разобрана
++      expect(nodes, hasLength(1));
++      expect(nodes.first['name'], 'OK');
++      // Битая — записана с причиной
++      expect(dropped, hasLength(1));
++      expect(dropped.first, contains('tuic2://bad-scheme-node'));
++    });
++
++    test('строки-не-ссылки (мусор списка) в журнал не пишутся', () {
++      final dropped = <String>[];
++      parseManualInput(
++        'просто текст без схемы\nи ещё строка',
++        droppedLog: dropped,
++      );
++      expect(dropped, isEmpty);
++    });
++  });
++
++  group('proxyIdentityKey', () {
++    test('одна нода в YAML- и URI-формате даёт один ключ', () {
++      final fromUri = parseSubscriptionBody(_kBase64FourNodes)
++          .firstWhere((n) => n['name'] == 'VLESS WS');
++      final fromYaml = parseYamlSubscription(_kYamlFiveNodes)
++          .firstWhere((n) => n['name'] == 'VLESS WS');
++      expect(proxyIdentityKey(fromUri), proxyIdentityKey(fromYaml));
++    });
++  });
++}
