@@ -66,6 +66,10 @@ jobs:
           done < patches/upstream-sync.binlist
           echo "Upstream sync v1.20.1 применён"
 
+      - name: Apply subscription union patch
+        shell: bash
+        run: git apply --whitespace=nowarn patches/subscription-union.patch
+
       - name: Setup Rust (Android)
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -198,6 +202,10 @@ jobs:
             esac
           done < patches/upstream-sync.binlist
           echo "Upstream sync v1.20.1 применён"
+
+      - name: Apply subscription union patch
+        shell: bash
+        run: git apply --whitespace=nowarn patches/subscription-union.patch
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
