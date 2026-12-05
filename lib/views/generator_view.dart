@@ -172,14 +172,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
   // Кэш разобранных подписок (URL -> прокси): правки локального текста и
   // неудачные обновления не должны «стирать» уже скачанные ноды.
   final Map<String, List<Map<String, dynamic>>> _fetchedProxies = {};
-
-  // Probe-решения union (URL -> лучший UA): панель под текущим UA
-  // отдала МЕНЬШЕ нод, чем под каким-то из probe-UA
-  // (kGeneratorProbeUas), — при сборке конфига провайдеру/подписке
-  // резерва вписывается свой header с этим UA (state.dart уважает свой
-  // header провайдера и подмену туда не вписывает). Нет URL в карте —
-  // подмена применяется как раньше; поведение без probe не меняется.
-  final Map<String, String> _fullListUaByUrl = {};
   final List<List<String>> _chains = [];
   bool _parsing = false;
   List<String> _problems = const [];
@@ -277,20 +269,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
     // (шаблон = сборка с нуля), пересборка же восстанавливает их из
     // маркера. Работает и для providerMode — до её early-return.
     _providerExclude = params.providerExclude;
-    // UA-решения probe-сверки из маркера: пересборка не гоняет probe
-    // повторно, конфиг собирается с теми же заголовками провайдеров.
-    if (params.providerUa.isNotEmpty) {
-      _fullListUaByUrl[params.providerUrl.trim()] = params.providerUa;
-    } else {
-      _fullListUaByUrl.remove(params.providerUrl.trim());
-    }
-    for (final entry in params.reserveUas.entries) {
-      if (entry.value.isNotEmpty) {
-        _fullListUaByUrl[entry.key.trim()] = entry.value;
-      } else {
-        _fullListUaByUrl.remove(entry.key.trim());
-      }
-    }
     if (params.providerMode) return;
     // _lastParsedText обновляем ДО смены текста: слушатель
     // _onLinksChanged сработает синхронно и не запланирует разбор.
@@ -352,30 +330,19 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
     return 'списков';
   }
 
-  Future<String> _fetchText(
-    String url, {
-    String? uaOverride,
-    bool withSpoof = true,
-  }) async {
+  Future<String> _fetchText(String url) async {
     // Подмена клиента — настройка ПРИЛОЖЕНИЯ (Настройки → Общие →
     // «Подмена клиента подписок»), генератор для неё отдельного UI не
     // имеет. Включённая глобальная подмена действует и на скачивание
     // подписок здесь; выключенная — обычный clash-запрос.
-    // uaOverride — принудительный UA probe-сверки (kGeneratorFullListUa):
-    // запрос идёт ровно как обычный clash-клиент, без device-заголовков
-    // и X-Hwid подмены (withSpoof: false).
     var headers = <String, String>{'User-Agent': 'clash.meta/1.19.0'};
-    if (uaOverride != null && uaOverride.isNotEmpty) {
-      headers = {'User-Agent': uaOverride};
-    } else if (withSpoof) {
-      try {
-        final globalSpoof = await SubSpoofStore.getGlobal();
-        final spoofHeaders = await globalSpoof.resolveHeaders();
-        if (spoofHeaders != null) {
-          headers = spoofHeaders;
-        }
-      } catch (_) {}
-    }
+    try {
+      final globalSpoof = await SubSpoofStore.getGlobal();
+      final spoofHeaders = await globalSpoof.resolveHeaders();
+      if (spoofHeaders != null) {
+        headers = spoofHeaders;
+      }
+    } catch (_) {}
     await SpoofReport.write(
       'ГЕНЕРАТОР | GET $url | UA: ${headers['User-Agent']} | '
       'X-Hwid: ${headers['X-Hwid'] ?? 'НЕТ'}',
@@ -433,93 +400,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
       '${body.length} байт | начало: "${body.trim().substring(0, body.trim().length > 100 ? 100 : body.trim().length).replaceAll('\n', ' ')}"',
     );
     return body;
-  }
-
-  /// Текущий «основной» UA скачивания подписок: подменный (если включена
-  /// глобальная подмена) либо штатный clash.meta генератора.
-  Future<String> _primarySubUa() async {
-    try {
-      final globalSpoof = await SubSpoofStore.getGlobal();
-      final spoofHeaders = await globalSpoof.resolveHeaders();
-      final ua = spoofHeaders?['User-Agent']?.trim() ?? '';
-      if (ua.isNotEmpty) return ua;
-    } on Object {}
-    return kGeneratorFullListUa;
-  }
-
-  /// Список probe-UA для объединения: все «полные» UA из
-  /// [kGeneratorProbeUas], отличные от основного. Probe выполняется
-  /// ВСЕГДА (не только при подмене): панель режет список и между
-  /// clash-клиентами — без подмены основной UA clash.meta получает
-  /// ноды Mieru, но не получает VLESS PQ/CDN, которые отдаются
-  /// FlClash/ClashMetaForAndroid. Ошибки probe не блокируют разбор.
-  Future<List<String>> _fullListProbeUas() async {
-    final primary = await _primarySubUa();
-    return kGeneratorProbeUas
-        .where((ua) => !sameGeneratorUa(ua, primary))
-        .toList();
-  }
-
-  /// Probe-решения для provider-режима (раздел 9) и подписок резерва
-  /// (раздел 8): их URL не проходят через «Разобрать» (раздел 1), поэтому
-  /// перед сборкой конфига каждый URL сверяется со всеми «полными» UA
-  /// (см. [kGeneratorProbeUas]). Провайдер/резерв скачивают одним UA,
-  /// поэтому из probe-набора выбирается UA с САМЫМ БОЛЬШИМ списком —
-  /// он вписывается им своим header'ом (state.dart уважает свой header
-  /// провайдера). Уже решённые URL не скачиваются повторно. Ошибки не
-  /// блокируют сборку — без решения провайдер работает как раньше
-  /// (подмена инжектируется при применении профиля).
-  Future<void> _ensureFullListDecisions() async {
-    final urls = <String>{};
-    if (_providerMode) {
-      final u = _providerUrlController.text.trim();
-      if (u.startsWith('http://') || u.startsWith('https://')) urls.add(u);
-    }
-    if (_reserveEnabled) {
-      for (final sub in _reserveSubs) {
-        final u = (sub['url']?.text ?? '').trim();
-        if (u.startsWith('http://') || u.startsWith('https://')) urls.add(u);
-      }
-    }
-    for (final url in urls) {
-      if (_fullListUaByUrl.containsKey(url)) continue;
-      try {
-        final body = await _fetchText(url);
-        final parsed = parseSubscriptionBody(body);
-        var bestUa = '';
-        var bestCount = parsed.length;
-        for (final probeUa in await _fullListProbeUas()) {
-          try {
-            final probeBody = await _fetchText(
-              url,
-              uaOverride: probeUa,
-              withSpoof: false,
-            );
-            final probeParsed = parseSubscriptionBody(probeBody);
-            if (probeParsed.length > bestCount) {
-              bestCount = probeParsed.length;
-              bestUa = probeUa;
-            }
-          } on Object {
-            await SpoofReport.write(
-              'ГЕНЕРАТОР | probe $probeUa ${_hostOf(url)}: недоступен',
-            );
-          }
-        }
-        if (bestUa.isNotEmpty) {
-          _fullListUaByUrl[url] = bestUa;
-          await SpoofReport.write(
-            'ГЕНЕРАТОР | probe ${_hostOf(url)}: под текущим UA '
-            '${parsed.length} узлов, лучший probe-UA $bestUa даёт '
-            '$bestCount → провайдер/резерв получают его',
-          );
-        } else {
-          _fullListUaByUrl.remove(url);
-        }
-      } on Object {
-        _fullListUaByUrl.remove(url);
-      }
-    }
   }
 
   Future<void> _parseSources({bool fetchUrls = true}) async {
@@ -599,70 +479,7 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
         for (final url in uniqueUrls) {
           try {
             final body = await _fetchText(url);
-            final dropped = <String>[];
-            var parsed = parseSubscriptionBody(body, droppedLog: dropped);
-            // Probe-объединение со ВСЕМИ «полными» UA (clash.meta,
-            // clash-семейство приложения, v2rayNG): панели режут подписку
-            // по User-Agent не только v2ray-клиентам — clash.meta и
-            // FlClash/ClashMetaForAndroid тоже получают РАЗНЫЕ списки.
-            // Каждый probe отличен от основного UA; недостающие ноды
-            // добавляются через unionProxyLists. Лучший probe-UA
-            // запоминается: при сборке конфига провайдер/резерв получит
-            // свой header с ним (state.dart уважает свой header).
-            final primaryCount = parsed.length;
-            var probeBestUa = '';
-            var probeBestCount = 0;
-            for (final probeUa in await _fullListProbeUas()) {
-              try {
-                final probeBody = await _fetchText(
-                  url,
-                  uaOverride: probeUa,
-                  withSpoof: false,
-                );
-                final probeParsed = parseSubscriptionBody(probeBody);
-                if (probeParsed.isEmpty) continue;
-                if (probeParsed.length > probeBestCount) {
-                  probeBestCount = probeParsed.length;
-                  probeBestUa = probeUa;
-                }
-                final before = parsed.length;
-                parsed = unionProxyLists(parsed, probeParsed);
-                final added = parsed.length - before;
-                await SpoofReport.write(
-                  'ГЕНЕРАТОР | probe $probeUa для ${_hostOf(url)}: '
-                  '${probeParsed.length} узлов, добавлено $added '
-                  '(итого ${parsed.length})',
-                );
-                if (added > 0) {
-                  problems.add(
-                    'Подписка ${_hostOf(url)}: панель отдала $before узлов '
-                    'под текущим UA и $added под $probeUa — добавлены '
-                    'недостающие (итого ${parsed.length}).',
-                  );
-                }
-              } on Object catch (e) {
-                await SpoofReport.write(
-                  'ГЕНЕРАТОР | probe $probeUa для '
-                  '${_hostOf(url)} не удался: $e — пропущен',
-                );
-              }
-            }
-            if (probeBestUa.isNotEmpty && probeBestCount > primaryCount) {
-              _fullListUaByUrl[url] = probeBestUa;
-            } else {
-              _fullListUaByUrl.remove(url);
-            }
-            if (dropped.isNotEmpty) {
-              await SpoofReport.write(
-                'ГЕНЕРАТОР | ${_hostOf(url)} | парсер отбросил '
-                '${dropped.length} строк(и):\n  '
-                '${dropped.join('\n  ')}',
-              );
-              problems.add(
-                'Подписка ${_hostOf(url)}: парсер отбросил '
-                '${dropped.length} строк(и) — причины в журнале подмены',
-              );
-            }
+            final parsed = parseSubscriptionBody(body);
             if (parsed.isEmpty) {
               problems.add('Подписка ${_hostOf(url)}: прокси не найдены');
               continue;
@@ -680,28 +497,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
                 'загруженные прокси',
               );
             } else {
-              // Последний шанс: полный UA. Панель могла отказать именно
-              // подменному клиенту (HWID/device-заголовки) — тогда
-              // обычный clash-запрос проходит, и подписка не теряется.
-              try {
-                final fullBody = await _fetchText(
-                  url,
-                  uaOverride: kGeneratorFullListUa,
-                  withSpoof: false,
-                );
-                final fullParsed = parseSubscriptionBody(fullBody);
-                if (fullParsed.isNotEmpty) {
-                  _fetchedProxies[url] = fullParsed;
-                  _fullListUaByUrl[url] = kGeneratorFullListUa;
-                  collected.addAll(fullParsed);
-                  problems.add(
-                    'Подписка ${_hostOf(url)}: $e — скачано резервным '
-                    'UA $kGeneratorFullListUa '
-                    '(${fullParsed.length} узлов)',
-                  );
-                  continue;
-                }
-              } on Object {}
               problems.add('Подписка ${_hostOf(url)}: $e');
             }
           }
@@ -868,10 +663,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
     loading.value = true;
     String yaml;
     try {
-      // Probe-сверка подписок (разделы 8/9) с полным UA: панели, режущие
-      // список под подменным UA, получают провайдера с собственным
-      // header — ядро скачает все ноды (см. _ensureFullListDecisions).
-      await _ensureFullListDecisions();
       yaml = _buildYamlConfig();
     } on Object catch (e) {
       if (!mounted) return;
@@ -949,10 +740,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
     loading.value = true;
     appController.setProfile(profile.copyWith(isUpdating: true));
     try {
-      // Probe-сверка подписок (разделы 8/9) с полным UA — как в
-      // _createProfile: решения сохраняются в params и переживают
-      // «Пересобрать» через маркер.
-      await _ensureFullListDecisions();
       final yaml = _buildYamlConfig();
       final oldFile = await profile.getFile();
       final oldContent = await oldFile.readAsString();
@@ -1075,12 +862,6 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
       providerUrl: _providerUrlController.text,
       providerInterval:
           int.tryParse(_providerIntervalController.text) ?? 86400,
-      // Probe-решение union: панель режет список под подменным UA —
-      // провайдеру вписан свой полный UA (state.dart уважает свой header).
-      providerUa: _providerMode
-          ? (_fullListUaByUrl[_providerUrlController.text.trim()] ?? '')
-          : '',
-      reserveUas: Map.of(_fullListUaByUrl),
       reserveEnabled: _reserveEnabled,
       reserveSubscriptions: _reserveSubs
           .map(
