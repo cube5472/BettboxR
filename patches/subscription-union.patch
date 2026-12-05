@@ -356,7 +356,7 @@ index adf142d..79c7300 100644
      };
    } else {
 diff --git a/lib/models/profile.dart b/lib/models/profile.dart
-index 7a5a26a..cc79511 100644
+index 7a5a26a..22173e7 100644
 --- a/lib/models/profile.dart
 +++ b/lib/models/profile.dart
 @@ -6,9 +6,11 @@ import 'dart:typed_data';
@@ -581,7 +581,7 @@ index 7a5a26a..cc79511 100644
 +  List<Map<String, dynamic>> extra,
 +) {
 +  if (extra.isEmpty) return null;
-+  final lines = LineSplitter.split(yaml);
++  final lines = LineSplitter.split(yaml).toList();
 +  final proxiesIdx = lines.indexWhere(
 +    (l) => RegExp(r'^proxies\s*:\s*$').hasMatch(l),
 +  );
@@ -699,7 +699,7 @@ index 7a5a26a..cc79511 100644
 +  return patched;
 +}
 diff --git a/lib/views/generator_view.dart b/lib/views/generator_view.dart
-index 7f8ae70..495f08a 100644
+index 7f8ae70..3936419 100644
 --- a/lib/views/generator_view.dart
 +++ b/lib/views/generator_view.dart
 @@ -185,6 +185,17 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
@@ -741,7 +741,55 @@ index 7f8ae70..495f08a 100644
      if (params.providerMode) return;
      // _lastParsedText обновляем ДО смены текста: слушатель
      // _onLinksChanged сработает синхронно и не запланирует разбор.
-@@ -435,15 +460,11 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -352,19 +377,25 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+     // имеет. Включённая глобальная подмена действует и на скачивание
+     // подписок здесь; выключенная — обычный clash-запрос. Явные
+     // заголовки (перебор отпечатков из _fetchSubscriptionText) сильнее.
++    // Полагаться на промоушен nullable-параметра после try/catch нельзя:
++    // Dart слетает с промоушена, если переменная присваивалась внутри
++    // try (kernel-сборка CI падала на headers['User-Agent']), поэтому
++    // requestHeaders объявлен не-nullable и получает значение при
++    // инициализации.
++    var requestHeaders = headers ??
++        <String, String>{'User-Agent': 'clash.meta/1.19.0'};
+     if (headers == null) {
+-      headers = <String, String>{'User-Agent': 'clash.meta/1.19.0'};
+       try {
+         final globalSpoof = await SubSpoofStore.getGlobal();
+         final spoofHeaders = await globalSpoof.resolveHeaders();
+         if (spoofHeaders != null) {
+-          headers = spoofHeaders;
++          requestHeaders = spoofHeaders;
+         }
+       } catch (_) {}
+     }
+     await SpoofReport.write(
+-      'ГЕНЕРАТОР | GET $url | UA: ${headers['User-Agent']} | '
+-      'X-Hwid: ${headers['X-Hwid'] ?? 'НЕТ'}',
++      'ГЕНЕРАТОР | GET $url | UA: ${requestHeaders['User-Agent']} | '
++      'X-Hwid: ${requestHeaders['X-Hwid'] ?? 'НЕТ'}',
+     );
+     Response<String> response;
+     try {
+@@ -374,7 +405,7 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+           responseType: ResponseType.plain,
+           followRedirects: true,
+           validateStatus: (code) => code != null && code >= 200 && code < 400,
+-          headers: headers,
++          headers: requestHeaders,
+         ),
+       );
+     } on DioException catch (e) {
+@@ -384,7 +415,7 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+       // Резервный путь: прямой защищённый фетч мимо туннеля
+       // (VpnService.protect) — как в request.dart. Обычный путь может
+       // упасть на сети/DNS ядра; подписка должна скачиваться всегда.
+-      final native = await protectedFetchNative(url, headers);
++      final native = await protectedFetchNative(url, requestHeaders);
+       if (native == null || native['error'] != null) {
+         await SpoofReport.write(
+           '  ОШИБКА запроса: $e (резерв: '
+@@ -435,15 +466,11 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
          name.contains('Все места');
    }
  
@@ -762,7 +810,7 @@ index 7f8ae70..495f08a 100644
      final candidates = <Map<String, String>>[];
      try {
        final globalSpoof = await SubSpoofStore.getGlobal();
-@@ -461,8 +482,19 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -461,8 +488,19 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
        } catch (_) {}
      }
      candidates.add(<String, String>{'User-Agent': kSubSpoofFallbackUa});
@@ -783,7 +831,7 @@ index 7f8ae70..495f08a 100644
      Object? firstError;
      String? stubBody;
      for (final headers in candidates) {
-@@ -480,6 +512,8 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -480,6 +518,8 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
            return body;
          }
          if (!_isStubProxies(parsed)) {
@@ -792,7 +840,7 @@ index 7f8ae70..495f08a 100644
            await SpoofReport.write(
                "  ПОДПИСКА: список узлов отдал клиент "
                "'${headers['User-Agent']}' (перебор отпечатков)");
-@@ -501,6 +535,112 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -501,6 +541,112 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
          Exception('не удалось скачать подписку: нет доступных отпечатков');
    }
  
@@ -905,7 +953,7 @@ index 7f8ae70..495f08a 100644
    Future<void> _parseSources({bool fetchUrls = true}) async {
      if (_parsing) return;
      // ВАЖНО: строки локального текста сохраняются КАК ЕСТЬ (с отступами) —
-@@ -578,7 +718,74 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -578,7 +724,74 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
          for (final url in uniqueUrls) {
            try {
              final body = await _fetchSubscriptionText(url);
@@ -981,7 +1029,7 @@ index 7f8ae70..495f08a 100644
              if (parsed.isEmpty) {
                problems.add('Подписка ${_hostOf(url)}: прокси не найдены');
                continue;
-@@ -596,6 +803,27 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -596,6 +809,27 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
                  'загруженные прокси',
                );
              } else {
@@ -1009,7 +1057,7 @@ index 7f8ae70..495f08a 100644
                problems.add('Подписка ${_hostOf(url)}: $e');
              }
            }
-@@ -762,6 +990,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -762,6 +996,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
      loading.value = true;
      String yaml;
      try {
@@ -1020,7 +1068,7 @@ index 7f8ae70..495f08a 100644
        yaml = _buildYamlConfig();
      } on Object catch (e) {
        if (!mounted) return;
-@@ -839,6 +1071,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -839,6 +1077,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
      loading.value = true;
      appController.setProfile(profile.copyWith(isUpdating: true));
      try {
@@ -1031,7 +1079,7 @@ index 7f8ae70..495f08a 100644
        final yaml = _buildYamlConfig();
        final oldFile = await profile.getFile();
        final oldContent = await oldFile.readAsString();
-@@ -960,6 +1196,12 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -960,6 +1202,12 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
        providerUrl: _providerUrlController.text,
        providerInterval:
            int.tryParse(_providerIntervalController.text) ?? 86400,
