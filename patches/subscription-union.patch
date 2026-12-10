@@ -1,5 +1,23 @@
+diff --git a/lib/common/request.dart b/lib/common/request.dart
+index 49275e47..a16a7dc6 100644
+--- a/lib/common/request.dart
++++ b/lib/common/request.dart
+@@ -318,8 +318,12 @@ class Request {
+     final response = await _withPlainEncodingRetry(
+       {
+         ...mergedHeaders,
+-        HttpHeaders.userAgentHeader: userAgent ??
++        // Приоритет UA: подмена клиента (SubSpoof) → UA профиля
++        // (UA-диалог v1.20.4) → глобальный. Иначе подмена теряла бы
++        // смысл для профилей, где пользователь указал свой UA.
++        HttpHeaders.userAgentHeader:
+             mergedHeaders[HttpHeaders.userAgentHeader] ??
++            userAgent ??
+             globalState.ua,
+       },
+       (requestHeaders) => dio.download(
 diff --git a/lib/generator/generator_core.dart b/lib/generator/generator_core.dart
-index adf142d..79c7300 100644
+index adf142d9..79c73005 100644
 --- a/lib/generator/generator_core.dart
 +++ b/lib/generator/generator_core.dart
 @@ -1364,7 +1364,16 @@ final RegExp _proxyLinkSchemeRe = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*://');
@@ -356,7 +374,7 @@ index adf142d..79c7300 100644
      };
    } else {
 diff --git a/lib/models/profile.dart b/lib/models/profile.dart
-index 7a5a26a..22173e7 100644
+index 7a5a26ac..2f753322 100644
 --- a/lib/models/profile.dart
 +++ b/lib/models/profile.dart
 @@ -6,9 +6,11 @@ import 'dart:typed_data';
@@ -371,7 +389,20 @@ index 7a5a26a..22173e7 100644
  
  import 'clash_config.dart';
  import 'spoof_report.dart';
-@@ -419,6 +421,29 @@ extension ProfileExtension on Profile {
+@@ -368,6 +370,12 @@ extension ProfileExtension on Profile {
+       );
+     } else {
+       await SpoofReport.write('  заголовки подмены не применены');
++      // UA-диалог профиля (v1.20.4): без подмены профиль может качаться
++      // под собственным UA — показать его в отчёте, чтобы видно было,
++      // чем отличается запрос этого профиля от остальных.
++      if (userAgent != null && userAgent!.trim().isNotEmpty) {
++        await SpoofReport.write('  UA профиля: ${userAgent!.trim()}');
++      }
+     }
+     final downloadPath = _stagingPath(
+       await appPath.getProfilePath(id),
+@@ -419,6 +427,29 @@ extension ProfileExtension on Profile {
          // [mod] тело: конверсия «не-конфига» (share-ссылки / base64 /
          // v2ray-JSON) и нормализация стека mips до импорта в ядро.
          await _convertSubBodyFileIfNeeded(this, source.path);
@@ -401,7 +432,7 @@ index 7a5a26a..22173e7 100644
          final headers = source.headers;
          final disposition = headers?['content-disposition']?.firstOrNull;
          final userinfo = headers?['subscription-userinfo']?.firstOrNull;
-@@ -772,3 +797,296 @@ Future<String> _buildSubProviderWrapper(Profile profile) async {
+@@ -772,3 +803,296 @@ Future<String> _buildSubProviderWrapper(Profile profile) async {
      ..writeln('  - MATCH,PROXY');
    return b.toString();
  }
@@ -699,7 +730,7 @@ index 7a5a26a..22173e7 100644
 +  return patched;
 +}
 diff --git a/lib/views/generator_view.dart b/lib/views/generator_view.dart
-index 7f8ae70..3936419 100644
+index 7f8ae70d..39364194 100644
 --- a/lib/views/generator_view.dart
 +++ b/lib/views/generator_view.dart
 @@ -185,6 +185,17 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
@@ -1092,3 +1123,172 @@ index 7f8ae70..3936419 100644
        reserveEnabled: _reserveEnabled,
        reserveSubscriptions: _reserveSubs
            .map(
+diff --git a/lib/views/profiles/edit_profile.dart b/lib/views/profiles/edit_profile.dart
+index d8d58fd1..dd778690 100644
+--- a/lib/views/profiles/edit_profile.dart
++++ b/lib/views/profiles/edit_profile.dart
+@@ -133,6 +133,7 @@ class EditProfileViewState extends State<EditProfileView> {
+       autoUpdate: autoUpdate,
+       sendDeviceHeaders: sendDeviceHeaders,
+       managed: managed,
++      userAgent: userAgent,
+       autoUpdateDuration: Duration(
+         minutes: int.parse(autoUpdateDurationController.text),
+       ),
+@@ -399,6 +400,20 @@ class EditProfileViewState extends State<EditProfileView> {
+     globalState.showCommonDialog(child: const _AgeKeyGeneratorDialog());
+   }
+ 
++  /// UA-диалог профиля (v1.20.4): указать UA для скачивания этой
++  /// подписки. Пусто (= «По умолчанию») — запрос под UA подмены
++  /// клиента (SubSpoof), без неё — под глобальным UA.
++  Future<void> _pickUserAgent() async {
++    final result = await pickUserAgent(
++      current: userAgent,
++      customValue: userAgent,
++    );
++    if (result == null) return;
++    setState(() {
++      userAgent = result.value;
++    });
++  }
++
+   @override
+   Widget build(BuildContext context) {
+     final items = [
+@@ -513,6 +528,23 @@ class EditProfileViewState extends State<EditProfileView> {
+               },
+             ),
+           ),
++        if (widget.isNew || profile.type == ProfileType.url)
++          Padding(
++            padding: const EdgeInsets.symmetric(horizontal: 16),
++            child: CommonCard(
++              type: CommonCardType.filled,
++              radius: 16,
++              child: ListItem(
++                title: Text(appLocalizations.useCustomUa),
++                subtitle: Text(
++                  userAgent ?? appLocalizations.defaultText,
++                  maxLines: 2,
++                  overflow: TextOverflow.ellipsis,
++                ),
++                onTap: _pickUserAgent,
++              ),
++            ),
++          ),
+         ListItem(
+           title: Column(
+             crossAxisAlignment: CrossAxisAlignment.start,
+diff --git a/lib/widgets/user_agent_dialog.dart b/lib/widgets/user_agent_dialog.dart
+new file mode 100644
+index 00000000..295d82f2
+--- /dev/null
++++ b/lib/widgets/user_agent_dialog.dart
+@@ -0,0 +1,94 @@
++import 'package:bett_box/common/common.dart';
++import 'package:bett_box/providers/providers.dart';
++import 'package:bett_box/state.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:material_ui/material_ui.dart';
++
++import 'dialog.dart';
++import 'input.dart';
++
++class _UserAgentChoice {
++  final String? value;
++  final bool custom;
++
++  const _UserAgentChoice(this.value, {this.custom = false});
++}
++
++/// Диалог выбора UA для скачивания профиля (перенос из v1.20.4).
++/// «По умолчанию» сбрасывает поле (null) — тогда запрос идёт под UA
++/// подмены клиента (SubSpoof), а без неё — под глобальным UA.
++/// История: глобальный UA + UA остальных профилей.
++Future<({String? value})?> pickUserAgent({
++  String? current,
++  String? customValue,
++}) async {
++  final choice = await globalState.showAdaptiveSheet<_UserAgentChoice>(
++    child: _UserAgentDialog(current: current),
++  );
++  if (choice == null) return null;
++  if (!choice.custom) return (value: choice.value);
++  final input = await globalState.showCommonDialog<String>(
++    child: InputDialog(
++      title: appLocalizations.custom,
++      value: customValue ?? current ?? '',
++      hintText: 'Clash.Meta',
++      validator: (value) {
++        if (value == null || value.trim().isEmpty) {
++          return appLocalizations.emptyTip('UA');
++        }
++        return null;
++      },
++    ),
++  );
++  final value = input?.trim();
++  if (value == null || value.isEmpty) return null;
++  return (value: value);
++}
++
++class _UserAgentDialog extends ConsumerWidget {
++  final String? current;
++
++  const _UserAgentDialog({required this.current});
++
++  void _pop(BuildContext context, _UserAgentChoice choice) {
++    Navigator.of(context, rootNavigator: true).pop(choice);
++  }
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final globalUa = ref.watch(
++      patchClashConfigProvider.select((state) => state.globalUa),
++    );
++    final profiles = ref.watch(profilesProvider);
++    final history = {
++      ?globalUa,
++      for (final profile in profiles) ?profile.userAgent,
++    };
++    return CommonDialog(
++      title: 'UA',
++      padding: const EdgeInsets.fromLTRB(10, 12, 10, 14),
++      child: Column(
++        mainAxisSize: MainAxisSize.min,
++        children: [
++          OptionItem(
++            text: appLocalizations.defaultText,
++            selected: current == null,
++            onTap: () => _pop(context, const _UserAgentChoice(null)),
++          ),
++          for (final value in history)
++            OptionItem(
++              text: value,
++              selected: current == value,
++              onTap: () => _pop(context, _UserAgentChoice(value)),
++            ),
++          OptionItem(
++            text: appLocalizations.custom,
++            selected: false,
++            onTap: () =>
++                _pop(context, const _UserAgentChoice(null, custom: true)),
++          ),
++        ],
++      ),
++    );
++  }
++}
+diff --git a/lib/widgets/widgets.dart b/lib/widgets/widgets.dart
+index 4ac1df38..7a018cd0 100644
+--- a/lib/widgets/widgets.dart
++++ b/lib/widgets/widgets.dart
+@@ -29,6 +29,7 @@ export 'slider.dart';
+ export 'side_sheet.dart';
+ export 'subscription_info_view.dart';
+ export 'text.dart';
++export 'user_agent_dialog.dart';
+ export 'donut_chart.dart';
+ export 'activate_box.dart';
+ export 'wallpaper.dart';
