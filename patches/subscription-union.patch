@@ -1536,7 +1536,7 @@ index 4ac1df38..7a018cd0 100644
  export 'activate_box.dart';
  export 'wallpaper.dart';
 diff --git a/setup.dart b/setup.dart
-index ddd42d79..ef4de68c 100644
+index ddd42d7..a7a6df5 100644
 --- a/setup.dart
 +++ b/setup.dart
 @@ -114,26 +114,202 @@ class Build {
@@ -1834,8 +1834,3 @@ index ddd42d79..ef4de68c 100644
      );
      argParser.addOption(
        'core-version',
-@@ -1270,3 +1456,4 @@ Future<void> main(Iterable<String> args) async {
-   runner.addCommand(BuildCommand(target: Target.macos));
-   await runner.run(args);
- }
-+Formatted 1 file (1 changed) in 0.39 seconds.
