@@ -1,3 +1,54 @@
+diff --git a/.github/workflows/bettboxr.yml b/.github/workflows/bettboxr.yml
+index d0cf6925..cbc1c013 100644
+--- a/.github/workflows/bettboxr.yml
++++ b/.github/workflows/bettboxr.yml
+@@ -109,8 +109,29 @@ jobs:
+         shell: bash
+         run: |
+           NDK_VERSION="28.2.13676358"
+-          yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" >/dev/null 2>&1 || true
++          # Ставим только если ещё нет; вывод не глушим — тихие
++          # провалы установки ломали сборку ниже по стеку
++          # (PathNotFoundException в setup.dart, 2026-12-15).
++          if [ ! -d "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" ]; then
++            yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" || true
++          fi
++          # Раннеры меняют предустановленные версии/лицензии: если
++          # установка не удалась, берём любой предустановленный NDK —
++          # сборке ядра нужен лишь clang из toolchains/llvm/prebuilt.
++          if [ ! -d "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" ]; then
++            FALLBACK="$(ls -1d "${ANDROID_SDK_ROOT}"/ndk/*/ 2>/dev/null | sort -V | tail -1 || true)"
++            if [ -n "${FALLBACK}" ]; then
++              echo "::warning::NDK ${NDK_VERSION} недоступен — использую предустановленный $(basename "${FALLBACK}")"
++              NDK_VERSION="$(basename "${FALLBACK}")"
++            fi
++          fi
+           echo "ANDROID_NDK=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
++          echo "ANDROID_NDK_VERSION_RESOLVED=${NDK_VERSION}" >> "$GITHUB_ENV"
++          echo "Using NDK ${NDK_VERSION}"
++          test -d "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt" || {
++            echo "::error::Под ${ANDROID_SDK_ROOT}/ndk нет ни одного пригодного NDK"
++            exit 1
++          }
+ 
+       - name: Configure Cargo for Android
+         shell: bash
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 076aa617..0d9b6601 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -18,7 +18,10 @@ val isRelease = mStoreFile.exists() && mStorePassword != null && mKeyAlias != nu
+ android {
+     namespace = "com.appshub.bettbox"
+     compileSdk = 36
+-    ndkVersion = "28.2.13676358"
++    // Версия NDK берётся из окружения CI (workflow резолвит её с
++    // fallback на предустановленную), локально — закреплённая.
++    ndkVersion = System.getenv("ANDROID_NDK_VERSION_RESOLVED")
++        ?: "28.2.13676358"
+ 
+     compileOptions {
+         sourceCompatibility = JavaVersion.VERSION_17
 diff --git a/lib/common/request.dart b/lib/common/request.dart
 index 49275e47..a16a7dc6 100644
 --- a/lib/common/request.dart
@@ -16,6 +67,104 @@ index 49275e47..a16a7dc6 100644
              globalState.ua,
        },
        (requestHeaders) => dio.download(
+diff --git a/lib/controller.dart b/lib/controller.dart
+index f8935c21..3f8f6d30 100644
+--- a/lib/controller.dart
++++ b/lib/controller.dart
+@@ -704,6 +704,76 @@ class AppController {
+     }
+   }
+ 
++  /// Тело http-провайдера для принудительного обновления: приложение
++  /// скачивает само (Dio + резерв protectedFetchNative + подмена
++  /// клиента) и передаёт ядру готовым content — ядро тогда не качает
++  /// прямым Go-клиентом, который на заблокированных хостах
++  /// (raw.githubusercontent.com и т.п.) падает «Get "…": EOF».
++  /// URL/header берутся из proxy-providers файла профиля; свой header
++  /// провайдера (полный UA probe-решения) сильнее подменного — как в
++  /// ядре (schema.Header против global-ua). null — ядро качает само
++  /// (прежнее поведение как запасной путь).
++  Future<String?> _fetchExpandedProviderBody(
++    Profile profile,
++    String name,
++  ) async {
++    try {
++      final file = File(await appPath.getProfilePath(profile.id));
++      if (!await file.exists()) return null;
++      final doc = yaml.loadYaml(await file.readAsString());
++      final providers = doc['proxy-providers'];
++      if (providers is! Map) return null;
++      final entry = providers[name];
++      if (entry is! Map) return null;
++      final url = '${entry['url'] ?? ''}'.trim();
++      if (!url.startsWith('http://') && !url.startsWith('https://')) {
++        return null;
++      }
++      String? providerUa;
++      final header = entry['header'];
++      if (header is Map) {
++        final ua = header['User-Agent'] ?? header['user-agent'];
++        if (ua is List && ua.isNotEmpty) {
++          providerUa = '${ua.first}';
++        } else if (ua is String && ua.isNotEmpty) {
++          providerUa = ua;
++        }
++      }
++      final override = entry['override'];
++      final skipCertVerify =
++          override is Map && override['skip-cert-verify'] == true;
++      Map<String, String>? spoofHeaders;
++      try {
++        final spoof = await resolveEffectiveSubSpoof(profile.id);
++        spoofHeaders = await spoof.resolveHeaders();
++        if (providerUa != null) {
++          spoofHeaders?..remove('User-Agent');
++        }
++      } catch (_) {}
++      final downloadPath =
++          '${await appPath.getProfilePath(profile.id)}.provider-dl';
++      try {
++        final source = await request.fetchProfileSource(
++          url,
++          downloadPath,
++          skipCertVerify: skipCertVerify,
++          userAgent: providerUa,
++          extraHeaders: spoofHeaders,
++        );
++        return await File(source.path).readAsString();
++      } finally {
++        final staging = File(downloadPath);
++        if (await staging.exists()) {
++          try {
++            await staging.delete();
++          } catch (_) {}
++        }
++      }
++    } catch (_) {
++      return null;
++    }
++  }
++
+   Future<String> updateExpandedProviders(
+     List<String> names, {
+     String? content,
+@@ -718,10 +788,15 @@ class AppController {
+           .firstWhereOrNull((item) => item.name == name);
+       if (provider != null) setProvider(provider.copyWith(isUpdating: true));
+       try {
++        // Принудительное обновление: тело качает приложение (см.
++        // [_fetchExpandedProviderBody]), ядру передаётся готовый
++        // content — прямой запрос ядра к заблокированным хостам
++        // давал «Get "…": EOF» и терял обновление подписки.
++        final body = content ?? await _fetchExpandedProviderBody(profile, name);
+         if (await clashCore.updateExpandedProvider(
+           profile,
+           name,
+-          content: content,
++          content: body,
+         )) {
+           changed = true;
+         }
 diff --git a/lib/generator/generator_core.dart b/lib/generator/generator_core.dart
 index adf142d9..79c73005 100644
 --- a/lib/generator/generator_core.dart
@@ -374,7 +523,7 @@ index adf142d9..79c73005 100644
      };
    } else {
 diff --git a/lib/models/profile.dart b/lib/models/profile.dart
-index 7a5a26ac..2f753322 100644
+index 7a5a26ac..de415aba 100644
 --- a/lib/models/profile.dart
 +++ b/lib/models/profile.dart
 @@ -6,9 +6,11 @@ import 'dart:typed_data';
@@ -432,7 +581,67 @@ index 7a5a26ac..2f753322 100644
          final headers = source.headers;
          final disposition = headers?['content-disposition']?.firstOrNull;
          final userinfo = headers?['subscription-userinfo']?.firstOrNull;
-@@ -772,3 +803,296 @@ Future<String> _buildSubProviderWrapper(Profile profile) async {
+@@ -693,6 +724,11 @@ Future<String> _convertSubBodyIfNeeded(Profile profile, String content) async {
+             normalized.format == 'yaml-node-list' ||
+             normalized.format == 'client-config' ||
+             normalized.format == 'v2ray-json')) {
++      // Тело уже в руках (только что скачано) — прогреваем им кэш
++      // провайдера: первый запуск профиля не должен зависеть от
++      // прямого запроса ядра к панели (на блокированных хостах —
++      // «Get "…": EOF» и профиль не применяется вовсе).
++      await seedSubProviderCache(profile, profile.url, trimmed);
+       return _buildSubProviderWrapper(profile);
+     }
+   } catch (_) {}
+@@ -700,9 +736,47 @@ Future<String> _convertSubBodyIfNeeded(Profile profile, String content) async {
+   if (!isLinkList && !_base64BodyHasShareLinks(trimmed)) {
+     return content;
+   }
++  await seedSubProviderCache(profile, profile.url, trimmed);
+   return _buildSubProviderWrapper(profile);
+ }
+ 
++/// Прогрев кэша http-провайдера: тело подписки, скачанное приложением
++/// (Dio + резерв protectedFetchNative + подмена клиента), записывается
++/// в приватный файл провайдера (providers/<id>/proxies/<md5(url)>),
++/// откуда ядро берёт его при применении и обновлении конфига.
++/// Прямой Go-запрос ядра к заблокированным хостам (raw.githubusercontent.com
++/// и т.п.) падает «Get "…": EOF»; с прогретым кэшем ядро использует
++/// файл и лишь в фоне перепроверяет URL, а принудительное обновление
++/// из приложения передаёт тело ядру готовым content. Ошибки глушатся:
++/// прогрев — оптимизация, минимум — прежнее поведение.
++Future<void> seedSubProviderCache(
++  Profile profile,
++  String url,
++  String body,
++) async {
++  try {
++    final u = url.trim();
++    if (body.trim().isEmpty ||
++        (!u.startsWith('http://') && !u.startsWith('https://'))) {
++      return;
++    }
++    final cache = await appPath.getProvidersFilePath(profile.id, 'proxies', u);
++    await File(cache).parent.create(recursive: true);
++    final temp = File('$cache.tmp');
++    await temp.writeAsString(body, flush: true);
++    await temp.rename(cache);
++    // Мета ядра (providerMeta.update-at): без неё ядро берёт время
++    // файла, но записываем сразу — единый источник времени.
++    final metaFile = File('$cache.meta');
++    final metaTemp = File('$cache.meta.tmp');
++    await metaTemp.writeAsString(
++      json.encode({'update-at': DateTime.now().toUtc().toIso8601String()}),
++      flush: true,
++    );
++    await metaTemp.rename(metaFile.path);
++  } catch (_) {}
++}
++
+ /// Конверсия тела уже скачанной подписки (staging-файл) до импорта
+ /// в ядро: текстовые тела-«не конфиги» оборачиваются в
+ /// proxy-provider, стек mips нормализуется в gvisor. Бинарные тела
+@@ -772,3 +846,296 @@ Future<String> _buildSubProviderWrapper(Profile profile) async {
      ..writeln('  - MATCH,PROXY');
    return b.toString();
  }
@@ -730,10 +939,10 @@ index 7a5a26ac..2f753322 100644
 +  return patched;
 +}
 diff --git a/lib/views/generator_view.dart b/lib/views/generator_view.dart
-index 7f8ae70d..39364194 100644
+index 7f8ae70d..65f07475 100644
 --- a/lib/views/generator_view.dart
 +++ b/lib/views/generator_view.dart
-@@ -185,6 +185,17 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -185,6 +185,22 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
    // Кэш разобранных подписок (URL -> прокси): правки локального текста и
    // неудачные обновления не должны «стирать» уже скачанные ноды.
    final Map<String, List<Map<String, dynamic>>> _fetchedProxies = {};
@@ -748,10 +957,15 @@ index 7f8ae70d..39364194 100644
 +  // UA, под которым _fetchSubscriptionText последний раз скачал
 +  // подписку (победивший отпечаток) — «основной» для union-проб.
 +  final Map<String, String> _lastSubUaByUrl = {};
++  // Тела подписок провайдер-режима и резерва, скачанные при probe-сверке
++  // (_ensureFullListDecisions): после создания/пересборки профиля
++  // прогревают кэш провайдеров (seedSubProviderCache), чтобы первый
++  // запуск не зависел от прямых запросов ядра к панели.
++  final Map<String, String> _seedBodyByUrl = {};
    final List<List<String>> _chains = [];
    bool _parsing = false;
    List<String> _problems = const [];
-@@ -282,6 +293,20 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -282,6 +298,20 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
      // (шаблон = сборка с нуля), пересборка же восстанавливает их из
      // маркера. Работает и для providerMode — до её early-return.
      _providerExclude = params.providerExclude;
@@ -772,7 +986,7 @@ index 7f8ae70d..39364194 100644
      if (params.providerMode) return;
      // _lastParsedText обновляем ДО смены текста: слушатель
      // _onLinksChanged сработает синхронно и не запланирует разбор.
-@@ -352,19 +377,25 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -352,19 +382,25 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
      // имеет. Включённая глобальная подмена действует и на скачивание
      // подписок здесь; выключенная — обычный clash-запрос. Явные
      // заголовки (перебор отпечатков из _fetchSubscriptionText) сильнее.
@@ -802,7 +1016,7 @@ index 7f8ae70d..39364194 100644
      );
      Response<String> response;
      try {
-@@ -374,7 +405,7 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -374,7 +410,7 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
            responseType: ResponseType.plain,
            followRedirects: true,
            validateStatus: (code) => code != null && code >= 200 && code < 400,
@@ -811,7 +1025,7 @@ index 7f8ae70d..39364194 100644
          ),
        );
      } on DioException catch (e) {
-@@ -384,7 +415,7 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -384,7 +420,7 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
        // Резервный путь: прямой защищённый фетч мимо туннеля
        // (VpnService.protect) — как в request.dart. Обычный путь может
        // упасть на сети/DNS ядра; подписка должна скачиваться всегда.
@@ -820,7 +1034,7 @@ index 7f8ae70d..39364194 100644
        if (native == null || native['error'] != null) {
          await SpoofReport.write(
            '  ОШИБКА запроса: $e (резерв: '
-@@ -435,15 +466,11 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -435,15 +471,11 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
          name.contains('Все места');
    }
  
@@ -841,7 +1055,7 @@ index 7f8ae70d..39364194 100644
      final candidates = <Map<String, String>>[];
      try {
        final globalSpoof = await SubSpoofStore.getGlobal();
-@@ -461,8 +488,19 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -461,8 +493,19 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
        } catch (_) {}
      }
      candidates.add(<String, String>{'User-Agent': kSubSpoofFallbackUa});
@@ -862,7 +1076,7 @@ index 7f8ae70d..39364194 100644
      Object? firstError;
      String? stubBody;
      for (final headers in candidates) {
-@@ -480,6 +518,8 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -480,6 +523,8 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
            return body;
          }
          if (!_isStubProxies(parsed)) {
@@ -871,7 +1085,7 @@ index 7f8ae70d..39364194 100644
            await SpoofReport.write(
                "  ПОДПИСКА: список узлов отдал клиент "
                "'${headers['User-Agent']}' (перебор отпечатков)");
-@@ -501,6 +541,112 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -501,6 +546,143 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
          Exception('не удалось скачать подписку: нет доступных отпечатков');
    }
  
@@ -943,10 +1157,13 @@ index 7f8ae70d..39364194 100644
 +        if (u.startsWith('http://') || u.startsWith('https://')) urls.add(u);
 +      }
 +    }
++    // Тела удалённых/изменённых URL из прогрева не годятся.
++    _seedBodyByUrl.removeWhere((u, _) => !urls.contains(u));
 +    for (final url in urls) {
 +      if (_fullListUaByUrl.containsKey(url)) continue;
 +      try {
 +        final body = await _fetchText(url);
++        _seedBodyByUrl[url] = body;
 +        final parsed = parseSubscriptionBody(body);
 +        var bestUa = '';
 +        var bestCount = parsed.length;
@@ -957,6 +1174,8 @@ index 7f8ae70d..39364194 100644
 +            if (probeParsed.length > bestCount) {
 +              bestCount = probeParsed.length;
 +              bestUa = probeHeaders['User-Agent'] ?? '';
++              // Полный список под probe-UA — лучшее тело для прогрева.
++              _seedBodyByUrl[url] = probeBody;
 +            }
 +          } on Object {
 +            await SpoofReport.write(
@@ -981,10 +1200,36 @@ index 7f8ae70d..39364194 100644
 +    }
 +  }
 +
++  // Прогрев кэша http-провайдеров созданного/пересобранного профиля:
++  // тела подписок провайдер-режима и резерва, скачанные генератором при
++  // probe-сверке, пишутся в приватные файлы провайдеров
++  // (providers/<id>/proxies/<md5(url)>). При применении конфига ядро
++  // берёт тело из кэша — прямой запрос ядра к панели остаётся только
++  // для фоновой перепроверки. На заблокированных хостах
++  // (raw.githubusercontent.com и т.п.) без прогрева первый запуск
++  // падал «subscription: Get "…": EOF» и профиль не применялся.
++  Future<void> _seedProviderCaches(Profile profile) async {
++    final urls = <String>{
++      if (_providerMode &&
++          _providerUrlController.text.trim().startsWith('http'))
++        _providerUrlController.text.trim(),
++      if (_reserveEnabled)
++        for (final sub in _reserveSubs)
++          if ((sub['url']?.text ?? '').trim().startsWith('http'))
++            (sub['url']?.text ?? '').trim(),
++    };
++    for (final url in urls) {
++      final body = _seedBodyByUrl[url];
++      if (body != null && body.trim().isNotEmpty) {
++        await seedSubProviderCache(profile, url, body);
++      }
++    }
++  }
++
    Future<void> _parseSources({bool fetchUrls = true}) async {
      if (_parsing) return;
      // ВАЖНО: строки локального текста сохраняются КАК ЕСТЬ (с отступами) —
-@@ -578,7 +724,74 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -578,7 +760,74 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
          for (final url in uniqueUrls) {
            try {
              final body = await _fetchSubscriptionText(url);
@@ -1060,7 +1305,7 @@ index 7f8ae70d..39364194 100644
              if (parsed.isEmpty) {
                problems.add('Подписка ${_hostOf(url)}: прокси не найдены');
                continue;
-@@ -596,6 +809,27 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -596,6 +845,27 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
                  'загруженные прокси',
                );
              } else {
@@ -1088,7 +1333,7 @@ index 7f8ae70d..39364194 100644
                problems.add('Подписка ${_hostOf(url)}: $e');
              }
            }
-@@ -762,6 +996,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -762,6 +1032,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
      loading.value = true;
      String yaml;
      try {
@@ -1099,7 +1344,17 @@ index 7f8ae70d..39364194 100644
        yaml = _buildYamlConfig();
      } on Object catch (e) {
        if (!mounted) return;
-@@ -839,6 +1077,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -788,6 +1062,9 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+       final profile = await Profile.normal(
+         label: label,
+       ).saveFileWithString(yaml);
++      // Прогрев кэша провайдеров скачанными телами: первый запуск
++      // профиля не зависит от прямых запросов ядра к панели.
++      await _seedProviderCaches(profile);
+       await globalState.appController.addProfile(profile);
+       if (!mounted) return;
+       await globalState.showMessage(
+@@ -839,6 +1116,10 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
      loading.value = true;
      appController.setProfile(profile.copyWith(isUpdating: true));
      try {
@@ -1110,7 +1365,16 @@ index 7f8ae70d..39364194 100644
        final yaml = _buildYamlConfig();
        final oldFile = await profile.getFile();
        final oldContent = await oldFile.readAsString();
-@@ -960,6 +1202,12 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+@@ -846,6 +1127,8 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
+           '${await appPath.getProfilePath(profile.id)}.bak';
+       await File(backupPath).writeAsString(oldContent, flush: true);
+       final updated = await profile.saveFileWithString(yaml);
++      // Прогрев кэша провайдеров свежими телами до авто-применения.
++      await _seedProviderCaches(updated);
+       appController.setProfileAndAutoApply(
+         updated.copyWith(isUpdating: false),
+       );
+@@ -960,6 +1243,12 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
        providerUrl: _providerUrlController.text,
        providerInterval:
            int.tryParse(_providerIntervalController.text) ?? 86400,
@@ -1292,3 +1556,170 @@ index 4ac1df38..7a018cd0 100644
  export 'donut_chart.dart';
  export 'activate_box.dart';
  export 'wallpaper.dart';
+diff --git a/setup.dart b/setup.dart
+index ddd42d79..92ee1cd0 100644
+--- a/setup.dart
++++ b/setup.dart
+@@ -117,19 +117,87 @@ class Build {
+   static String _getCc(BuildItem buildItem) {
+     final environment = Platform.environment;
+     if (buildItem.target == Target.android) {
+-      final ndk = environment['ANDROID_NDK'];
+-      assert(ndk != null);
+-      final prebuiltDir = Directory(
+-        join(ndk!, 'toolchains', 'llvm', 'prebuilt'),
+-      );
+-      final prebuiltDirList = prebuiltDir.listSync();
++      // NDK приходит из окружения (workflow экспортирует ANDROID_NDK),
++      // но раннеры GitHub периодически меняют предустановленные версии,
++      // а тихая установка sdkmanager может провалиться: тогда путь
++      // ANDROID_NDK не существует и listSync падал
++      // PathNotFoundException без всякой диагностики (сборка 2026-12-15).
++      // Ищем тулчейн явно: ANDROID_NDK/NDK_HOME → <SDK>/ndk/* (новейшая
++      // версия) → известные пути раннеров. Кандидат валиден, только
++      // если внутри есть toolchains/llvm/prebuilt/<host>/bin/<clang>.
++      // Ничего не нашли — внятная ошибка со списком проверенных путей.
++      final candidates = <String>[
++        for (final key in const [
++          'ANDROID_NDK',
++          'ANDROID_NDK_HOME',
++          'ANDROID_NDK_ROOT',
++        ])
++          if (environment[key]?.trim().isNotEmpty ?? false)
++            environment[key]!.trim(),
++        for (final key in const ['ANDROID_SDK_ROOT', 'ANDROID_HOME'])
++          if (environment[key]?.trim().isNotEmpty ?? false)
++            join(environment[key]!.trim(), 'ndk'),
++        '/usr/local/lib/android/sdk/ndk',
++      ];
+       final map = {
+         'armeabi-v7a': 'armv7a-linux-androideabi21-clang',
+         'arm64-v8a': 'aarch64-linux-android21-clang',
+         'x86': 'i686-linux-android21-clang',
+         'x86_64': 'x86_64-linux-android21-clang',
+       };
+-      return join(prebuiltDirList.first.path, 'bin', map[buildItem.archName]);
++      final clang = map[buildItem.archName]!;
++      final checked = <String>[];
++      for (final candidate in candidates) {
++        final roots = <Directory>[];
++        final dir = Directory(candidate);
++        // Кандидат — либо сам NDK (<ndk>/toolchains/…), либо каталог
++        // версий (<sdk>/ndk/<version>/toolchains/…); версии новейшие
++        // первыми (строковая сортировка достаточна: формат версии
++        // rXX.п.с фиксированной ширины).
++        if (Directory(
++          join(candidate, 'toolchains', 'llvm', 'prebuilt'),
++        ).existsSync()) {
++          roots.add(dir);
++        } else if (dir.existsSync()) {
++          final versions = dir.listSync().whereType<Directory>().toList()
++            ..sort((a, b) => b.path.compareTo(a.path));
++          roots.addAll(versions);
++        } else {
++          checked.add(candidate);
++          continue;
++        }
++        for (final root in roots) {
++          final prebuilt = Directory(
++            join(root.path, 'toolchains', 'llvm', 'prebuilt'),
++          );
++          if (!prebuilt.existsSync()) {
++            checked.add(root.path);
++            continue;
++          }
++          var hosts = prebuilt.listSync().whereType<Directory>().where((host) {
++            return File(join(host.path, 'bin', clang)).existsSync() ||
++                File(join(host.path, 'bin', '$clang.cmd')).existsSync();
++          }).toList();
++          if (hosts.isEmpty) {
++            checked.add(root.path);
++            continue;
++          }
++          // Предпочитаем host-каталог текущей ОС (на CI один — linux-x86_64).
++          final wanted = Platform.isWindows ? 'windows' : 'linux';
++          hosts.sort(
++            (a, b) => (a.path.contains(wanted) ? 0 : 1).compareTo(
++              b.path.contains(wanted) ? 0 : 1,
++            ),
++          );
++          return join(hosts.first.path, 'bin', clang);
++        }
++      }
++      throw Exception(
++        'NDK toolchain not found for ${buildItem.archName} '
++        '(clang: $clang). Checked: ${checked.join(', ')}. '
++        'Set ANDROID_NDK to an existing NDK (ndk/<version> containing '
++        'toolchains/llvm/prebuilt) or install one with sdkmanager.',
++      );
+     }
+     return 'gcc';
+   }
+@@ -416,19 +484,23 @@ class Build {
+ 
+   static const List<AssetDownloadItem> assetDownloadItems = [
+     AssetDownloadItem(
+-      url: 'https://github.com/appshubcc/bett-rules/releases/download/latest/geosite.dat',
++      url:
++          'https://github.com/appshubcc/bett-rules/releases/download/latest/geosite.dat',
+       fileName: 'GeoSite.dat',
+     ),
+     AssetDownloadItem(
+-      url: 'https://github.com/appshubcc/bett-rules/releases/download/latest/geoip.metadb',
++      url:
++          'https://github.com/appshubcc/bett-rules/releases/download/latest/geoip.metadb',
+       fileName: 'geoip.metadb',
+     ),
+     AssetDownloadItem(
+-      url: 'https://github.com/appshubcc/bett-rules/releases/download/latest/GeoLite2-ASN-lite.mmdb',
++      url:
++          'https://github.com/appshubcc/bett-rules/releases/download/latest/GeoLite2-ASN-lite.mmdb',
+       fileName: 'ASN.mmdb',
+     ),
+     AssetDownloadItem(
+-      url: 'https://github.com/appshubcc/bett-rules/releases/download/latest/BundleMRS.7z',
++      url:
++          'https://github.com/appshubcc/bett-rules/releases/download/latest/BundleMRS.7z',
+       fileName: 'BundleMRS.7z',
+     ),
+   ];
+@@ -622,7 +694,8 @@ class BuildCommand extends Command<void> {
+     );
+     argParser.addOption(
+       'core-hash',
+-      help: 'SHA256 hash of the (signed) core binary, used when --out=helper to embed the correct TOKEN',
++      help:
++          'SHA256 hash of the (signed) core binary, used when --out=helper to embed the correct TOKEN',
+     );
+     argParser.addOption(
+       'env',
+@@ -640,7 +713,8 @@ class BuildCommand extends Command<void> {
+     );
+     argParser.addFlag(
+       'standard',
+-      help: 'Build the Standard variant with easytier, tailscale, zerotier, fake-tcp and gVisor',
++      help:
++          'Build the Standard variant with easytier, tailscale, zerotier, fake-tcp and gVisor',
+     );
+     argParser.addOption(
+       'core-version',
+@@ -1087,7 +1161,8 @@ class AutoBuildCommand extends Command<void> {
+   AutoBuildCommand() {
+     argParser.addOption(
+       'device-id',
+-      help: 'Target Flutter device ID (e.g. from \${command:flutter.getSelectedDeviceId})',
++      help:
++          'Target Flutter device ID (e.g. from \${command:flutter.getSelectedDeviceId})',
+     );
+     argParser.addOption(
+       'arch',
+@@ -1119,7 +1194,8 @@ class AutoBuildCommand extends Command<void> {
+     );
+     argParser.addFlag(
+       'standard',
+-      help: 'Build the Standard variant with easytier, tailscale, zerotier, fake-tcp and gVisor',
++      help:
++          'Build the Standard variant with easytier, tailscale, zerotier, fake-tcp and gVisor',
+     );
+     argParser.addOption(
+       'core-version',
