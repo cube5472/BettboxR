@@ -1,51 +1,30 @@
-diff --git a/.github/workflows/bettboxr.yml b/.github/workflows/bettboxr.yml
-index d0cf6925..cbc1c013 100644
---- a/.github/workflows/bettboxr.yml
-+++ b/.github/workflows/bettboxr.yml
-@@ -109,8 +109,29 @@ jobs:
-         shell: bash
-         run: |
-           NDK_VERSION="28.2.13676358"
--          yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" >/dev/null 2>&1 || true
-+          # Ставим только если ещё нет; вывод не глушим — тихие
-+          # провалы установки ломали сборку ниже по стеку
-+          # (PathNotFoundException в setup.dart, 2026-12-15).
-+          if [ ! -d "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" ]; then
-+            yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" || true
-+          fi
-+          # Раннеры меняют предустановленные версии/лицензии: если
-+          # установка не удалась, берём любой предустановленный NDK —
-+          # сборке ядра нужен лишь clang из toolchains/llvm/prebuilt.
-+          if [ ! -d "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" ]; then
-+            FALLBACK="$(ls -1d "${ANDROID_SDK_ROOT}"/ndk/*/ 2>/dev/null | sort -V | tail -1 || true)"
-+            if [ -n "${FALLBACK}" ]; then
-+              echo "::warning::NDK ${NDK_VERSION} недоступен — использую предустановленный $(basename "${FALLBACK}")"
-+              NDK_VERSION="$(basename "${FALLBACK}")"
-+            fi
-+          fi
-           echo "ANDROID_NDK=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
-+          echo "ANDROID_NDK_VERSION_RESOLVED=${NDK_VERSION}" >> "$GITHUB_ENV"
-+          echo "Using NDK ${NDK_VERSION}"
-+          test -d "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt" || {
-+            echo "::error::Под ${ANDROID_SDK_ROOT}/ndk нет ни одного пригодного NDK"
-+            exit 1
-+          }
- 
-       - name: Configure Cargo for Android
-         shell: bash
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 076aa617..0d9b6601 100644
+index 076aa617..2088f349 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
-@@ -18,7 +18,10 @@ val isRelease = mStoreFile.exists() && mStorePassword != null && mKeyAlias != nu
+@@ -18,7 +18,24 @@ val isRelease = mStoreFile.exists() && mStorePassword != null && mKeyAlias != nu
  android {
      namespace = "com.appshub.bettbox"
      compileSdk = 36
 -    ndkVersion = "28.2.13676358"
-+    // Версия NDK берётся из окружения CI (workflow резолвит её с
-+    // fallback на предустановленную), локально — закреплённая.
-+    ndkVersion = System.getenv("ANDROID_NDK_VERSION_RESOLVED")
-+        ?: "28.2.13676358"
++    // Версия NDK: env от setup.dart (CI, резолв с fallback на
++    // предустановленную версию) → новейший NDK в SDK-каталоге →
++    // закреплённый дефолт для локальных сборок.
++    val ndkResolved =
++        System.getenv("ANDROID_NDK_VERSION_RESOLVED")
++            ?: File(
++                System.getenv("ANDROID_SDK_ROOT")
++                    ?: System.getenv("ANDROID_HOME")
++                    ?: "",
++            )
++                .resolve("ndk")
++                .takeIf { it.isDirectory }
++                ?.listFiles { f ->
++                    f.isDirectory &&
++                        File(f, "toolchains/llvm/prebuilt").isDirectory
++                }
++                ?.maxOfOrNull { it.name }
++    ndkVersion = ndkResolved ?: "28.2.13676358"
  
      compileOptions {
          sourceCompatibility = JavaVersion.VERSION_17
@@ -1557,12 +1536,88 @@ index 4ac1df38..7a018cd0 100644
  export 'activate_box.dart';
  export 'wallpaper.dart';
 diff --git a/setup.dart b/setup.dart
-index ddd42d79..92ee1cd0 100644
+index ddd42d79..ef4de68c 100644
 --- a/setup.dart
 +++ b/setup.dart
-@@ -117,19 +117,87 @@ class Build {
-   static String _getCc(BuildItem buildItem) {
+@@ -114,26 +114,202 @@ class Build {
+ 
+   static String get distPath => join(current, 'dist');
+ 
+-  static String _getCc(BuildItem buildItem) {
++  /// Резолвит корень пригодного NDK: env → каталоги версий SDK →
++  /// известные пути раннеров. Кандидат валиден, только если внутри
++  /// есть toolchains/llvm/prebuilt/<host>/bin с clang. Результат
++  /// кэшируется; при неудаче список проверенных путей — в _ndkDiag.
++  static Directory? _resolvedNdk;
++  static String _ndkDiag = '';
++
++  static Directory? resolveAndroidNdk() {
++    if (_resolvedNdk != null) {
++      return _resolvedNdk;
++    }
      final environment = Platform.environment;
++    final candidates = <String>[
++      for (final key in const [
++        'ANDROID_NDK',
++        'ANDROID_NDK_HOME',
++        'ANDROID_NDK_ROOT',
++      ])
++        if (environment[key]?.trim().isNotEmpty ?? false)
++          environment[key]!.trim(),
++      for (final key in const ['ANDROID_SDK_ROOT', 'ANDROID_HOME'])
++        if (environment[key]?.trim().isNotEmpty ?? false)
++          join(environment[key]!.trim(), 'ndk'),
++      '/usr/local/lib/android/sdk/ndk',
++    ];
++    final checked = <String>[];
++    for (final candidate in candidates) {
++      final roots = <Directory>[];
++      final dir = Directory(candidate);
++      // Кандидат — либо сам NDK (<ndk>/toolchains/…), либо каталог
++      // версий (<sdk>/ndk/<version>/toolchains/…); версии новейшие
++      // первыми (строковой сортировки достаточно: формат версии
++      // фиксированной ширины).
++      if (Directory(
++        join(candidate, 'toolchains', 'llvm', 'prebuilt'),
++      ).existsSync()) {
++        roots.add(dir);
++      } else if (dir.existsSync()) {
++        final versions = dir.listSync().whereType<Directory>().toList()
++          ..sort((a, b) => b.path.compareTo(a.path));
++        roots.addAll(versions);
++      } else {
++        checked.add(candidate);
++        continue;
++      }
++      for (final root in roots) {
++        final prebuilt = Directory(
++          join(root.path, 'toolchains', 'llvm', 'prebuilt'),
++        );
++        if (!prebuilt.existsSync()) {
++          checked.add(root.path);
++          continue;
++        }
++        final hasClang = prebuilt.listSync().whereType<Directory>().any((host) {
++          final bin = Directory(join(host.path, 'bin'));
++          return bin.existsSync() &&
++              bin.listSync().any(
++                (e) =>
++                    e.path.endsWith('-clang') || e.path.endsWith('-clang.cmd'),
++              );
++        });
++        if (!hasClang) {
++          checked.add(root.path);
++          continue;
++        }
++        _resolvedNdk = root;
++        return root;
++      }
++    }
++    _ndkDiag = checked.join(', ');
++    return null;
++  }
++
++  static String _getCc(BuildItem buildItem) {
      if (buildItem.target == Target.android) {
 -      final ndk = environment['ANDROID_NDK'];
 -      assert(ndk != null);
@@ -1570,28 +1625,6 @@ index ddd42d79..92ee1cd0 100644
 -        join(ndk!, 'toolchains', 'llvm', 'prebuilt'),
 -      );
 -      final prebuiltDirList = prebuiltDir.listSync();
-+      // NDK приходит из окружения (workflow экспортирует ANDROID_NDK),
-+      // но раннеры GitHub периодически меняют предустановленные версии,
-+      // а тихая установка sdkmanager может провалиться: тогда путь
-+      // ANDROID_NDK не существует и listSync падал
-+      // PathNotFoundException без всякой диагностики (сборка 2026-12-15).
-+      // Ищем тулчейн явно: ANDROID_NDK/NDK_HOME → <SDK>/ndk/* (новейшая
-+      // версия) → известные пути раннеров. Кандидат валиден, только
-+      // если внутри есть toolchains/llvm/prebuilt/<host>/bin/<clang>.
-+      // Ничего не нашли — внятная ошибка со списком проверенных путей.
-+      final candidates = <String>[
-+        for (final key in const [
-+          'ANDROID_NDK',
-+          'ANDROID_NDK_HOME',
-+          'ANDROID_NDK_ROOT',
-+        ])
-+          if (environment[key]?.trim().isNotEmpty ?? false)
-+            environment[key]!.trim(),
-+        for (final key in const ['ANDROID_SDK_ROOT', 'ANDROID_HOME'])
-+          if (environment[key]?.trim().isNotEmpty ?? false)
-+            join(environment[key]!.trim(), 'ndk'),
-+        '/usr/local/lib/android/sdk/ndk',
-+      ];
        final map = {
          'armeabi-v7a': 'armv7a-linux-androideabi21-clang',
          'arm64-v8a': 'aarch64-linux-android21-clang',
@@ -1600,62 +1633,124 @@ index ddd42d79..92ee1cd0 100644
        };
 -      return join(prebuiltDirList.first.path, 'bin', map[buildItem.archName]);
 +      final clang = map[buildItem.archName]!;
-+      final checked = <String>[];
-+      for (final candidate in candidates) {
-+        final roots = <Directory>[];
-+        final dir = Directory(candidate);
-+        // Кандидат — либо сам NDK (<ndk>/toolchains/…), либо каталог
-+        // версий (<sdk>/ndk/<version>/toolchains/…); версии новейшие
-+        // первыми (строковая сортировка достаточна: формат версии
-+        // rXX.п.с фиксированной ширины).
-+        if (Directory(
-+          join(candidate, 'toolchains', 'llvm', 'prebuilt'),
-+        ).existsSync()) {
-+          roots.add(dir);
-+        } else if (dir.existsSync()) {
-+          final versions = dir.listSync().whereType<Directory>().toList()
-+            ..sort((a, b) => b.path.compareTo(a.path));
-+          roots.addAll(versions);
-+        } else {
-+          checked.add(candidate);
-+          continue;
-+        }
-+        for (final root in roots) {
-+          final prebuilt = Directory(
-+            join(root.path, 'toolchains', 'llvm', 'prebuilt'),
-+          );
-+          if (!prebuilt.existsSync()) {
-+            checked.add(root.path);
-+            continue;
-+          }
-+          var hosts = prebuilt.listSync().whereType<Directory>().where((host) {
-+            return File(join(host.path, 'bin', clang)).existsSync() ||
-+                File(join(host.path, 'bin', '$clang.cmd')).existsSync();
-+          }).toList();
-+          if (hosts.isEmpty) {
-+            checked.add(root.path);
-+            continue;
-+          }
-+          // Предпочитаем host-каталог текущей ОС (на CI один — linux-x86_64).
-+          final wanted = Platform.isWindows ? 'windows' : 'linux';
-+          hosts.sort(
-+            (a, b) => (a.path.contains(wanted) ? 0 : 1).compareTo(
-+              b.path.contains(wanted) ? 0 : 1,
-+            ),
-+          );
-+          return join(hosts.first.path, 'bin', clang);
-+        }
++      final ndk = resolveAndroidNdk();
++      if (ndk == null) {
++        throw Exception(
++          'NDK toolchain not found (clang: $clang). '
++          'Checked: ${_ndkDiag.isEmpty ? 'nothing' : _ndkDiag}. '
++          'Set ANDROID_NDK to an existing NDK (ndk/<version> containing '
++          'toolchains/llvm/prebuilt) or install one with sdkmanager.',
++        );
 +      }
-+      throw Exception(
-+        'NDK toolchain not found for ${buildItem.archName} '
-+        '(clang: $clang). Checked: ${checked.join(', ')}. '
-+        'Set ANDROID_NDK to an existing NDK (ndk/<version> containing '
-+        'toolchains/llvm/prebuilt) or install one with sdkmanager.',
++      final prebuilt = Directory(
++        join(ndk.path, 'toolchains', 'llvm', 'prebuilt'),
 +      );
++      var hosts = prebuilt.listSync().whereType<Directory>().where((host) {
++        return File(join(host.path, 'bin', clang)).existsSync() ||
++            File(join(host.path, 'bin', '$clang.cmd')).existsSync();
++      }).toList();
++      if (hosts.isEmpty) {
++        throw Exception(
++          '$clang not found in NDK ${ndk.path} '
++          '(toolchains/llvm/prebuilt/*/bin).',
++        );
++      }
++      // Предпочитаем host-каталог текущей ОС (на CI один — linux-x86_64).
++      final wanted = Platform.isWindows ? 'windows' : 'linux';
++      hosts.sort(
++        (a, b) => (a.path.contains(wanted) ? 0 : 1).compareTo(
++          b.path.contains(wanted) ? 0 : 1,
++        ),
++      );
++      return join(hosts.first.path, 'bin', clang);
      }
      return 'gcc';
    }
-@@ -416,19 +484,23 @@ class Build {
+ 
++  /// Готовит окружение gradle-сборки android: зеркала maven-репозиториев
++  /// (Maven Central и Gradle Plugin Portal отдают HTTP 429 общим IP
++  /// GitHub-раннеров — лог сборки 2026-12-15: kotlin-stdlib и
++  /// kotlin-gradle-plugin не скачивались) и резолв NDK для ndkVersion
++  /// в android/app/build.gradle.kts. Шаги workflow править нельзя
++  /// (исполняются из коммита), поэтому всё делается до запуска
++  /// дистрибьютора. Возвращает переменные окружения; Process.start
++  /// добавляет их к наследуемым.
++  static Future<Map<String, String>> prepareGradleEnvironment() async {
++    final gradleHome =
++        Platform.environment['GRADLE_USER_HOME'] ??
++        join(Platform.environment['HOME'] ?? '.', '.gradle');
++    final initDir = Directory(join(gradleHome, 'init.d'));
++    await initDir.create(recursive: true);
++    await File(
++      join(initDir.path, 'bettboxr-mirrors.init.gradle'),
++    ).writeAsString(_gradleMirrorsInit);
++
++    final env = <String, String>{'BETTBOXR_BUILD': '1'};
++    final ndk = resolveAndroidNdk();
++    if (ndk != null) {
++      env['ANDROID_NDK'] = ndk.path;
++      env['ANDROID_NDK_VERSION_RESOLVED'] = basename(ndk.path);
++      print('Using NDK ${basename(ndk.path)} (${ndk.path})');
++    } else {
++      print(
++        'Warning: no usable NDK found '
++        '(checked: ${_ndkDiag.isEmpty ? 'nothing' : _ndkDiag}); '
++        'gradle will fall back to the pinned ndkVersion',
++      );
++    }
++    return env;
++  }
++
++  /// Init-скрипт gradle: зеркала Aliyun для Maven Central и
++  /// Gradle Plugin Portal. Активен только при сборке BettboxR
++  /// (env BETTBOXR_BUILD=1, выставляется prepareGradleEnvironment),
++  /// локальные gradle-сборки остаются нетронутыми. beforeSettings
++  /// выполняется ДО settings.gradle.kts каждого билда, включая
++  /// included build flutter_tools/gradle (где падал kotlin-stdlib),
++  /// поэтому зеркала идут первыми, штатные репозитории — fallback.
++  static const String _gradleMirrorsInit = '''
++if (System.getenv('BETTBOXR_BUILD') != '1') { return }
++
++def mirrorPublic = 'https://maven.aliyun.com/repository/public'
++def mirrorPlugins = 'https://maven.aliyun.com/repository/gradle-plugin'
++
++beforeSettings { settings ->
++    settings.pluginManagement.repositories {
++        maven { url mirrorPlugins }
++        maven { url mirrorPublic }
++    }
++    try {
++        settings.dependencyResolutionManagement.repositories {
++            maven { url mirrorPublic }
++        }
++    } catch (Throwable ignored) {
++        // у старых Gradle dependencyResolutionManagement может
++        // отсутствовать — проектные репозитории накрываются ниже.
++    }
++}
++
++// Проектные и buildscript-репозитории каждого билда запуска (main +
++// included builds; срабатывает отдельно на каждом): kotlin-stdlib
++// приходил с 429 именно из classpath project :gradle (flutter_tools).
++projectsLoaded { grad ->
++    grad.rootProject.allprojects {
++        buildscript {
++            repositories {
++                maven { url mirrorPlugins }
++                maven { url mirrorPublic }
++            }
++        }
++        repositories {
++            maven { url mirrorPublic }
++        }
++    }
++}
++''';
++
+   static String getTags(BuildItem buildItem, {bool standard = false}) {
+     if (!standard) {
+       return 'no_easytier,no_tailscale,no_zerotier,no_fake_tcp,with_low_memory';
+@@ -416,19 +592,23 @@ class Build {
  
    static const List<AssetDownloadItem> assetDownloadItems = [
      AssetDownloadItem(
@@ -1683,7 +1778,7 @@ index ddd42d79..92ee1cd0 100644
        fileName: 'BundleMRS.7z',
      ),
    ];
-@@ -622,7 +694,8 @@ class BuildCommand extends Command<void> {
+@@ -622,7 +802,8 @@ class BuildCommand extends Command<void> {
      );
      argParser.addOption(
        'core-hash',
@@ -1693,7 +1788,7 @@ index ddd42d79..92ee1cd0 100644
      );
      argParser.addOption(
        'env',
-@@ -640,7 +713,8 @@ class BuildCommand extends Command<void> {
+@@ -640,7 +821,8 @@ class BuildCommand extends Command<void> {
      );
      argParser.addFlag(
        'standard',
@@ -1703,7 +1798,23 @@ index ddd42d79..92ee1cd0 100644
      );
      argParser.addOption(
        'core-version',
-@@ -1087,7 +1161,8 @@ class AutoBuildCommand extends Command<void> {
+@@ -1031,6 +1213,7 @@ class BuildCommand extends Command<void> {
+             ? ' --build-target-platform ${defaultTargets.join(",")} --description ${standard ? 'standard-universal' : 'universal'}'
+             : ',split-per-abi --build-target-platform ${defaultTargets.join(",")}${standard ? ' --description standard' : ''}';
+ 
++        final gradleEnv = await Build.prepareGradleEnvironment();
+         unawaited(
+           _buildDistributor(
+             target: target,
+@@ -1039,6 +1222,7 @@ class BuildCommand extends Command<void> {
+             env: env,
+             suffix: appAssetSuffix,
+             standard: standard,
++            environment: gradleEnv,
+           ),
+         );
+         return;
+@@ -1087,7 +1271,8 @@ class AutoBuildCommand extends Command<void> {
    AutoBuildCommand() {
      argParser.addOption(
        'device-id',
@@ -1713,7 +1824,7 @@ index ddd42d79..92ee1cd0 100644
      );
      argParser.addOption(
        'arch',
-@@ -1119,7 +1194,8 @@ class AutoBuildCommand extends Command<void> {
+@@ -1119,7 +1304,8 @@ class AutoBuildCommand extends Command<void> {
      );
      argParser.addFlag(
        'standard',
@@ -1723,3 +1834,8 @@ index ddd42d79..92ee1cd0 100644
      );
      argParser.addOption(
        'core-version',
+@@ -1270,3 +1456,4 @@ Future<void> main(Iterable<String> args) async {
+   runner.addCommand(BuildCommand(target: Target.macos));
+   await runner.run(args);
+ }
++Formatted 1 file (1 changed) in 0.39 seconds.
