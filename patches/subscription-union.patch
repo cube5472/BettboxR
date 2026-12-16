@@ -47,10 +47,10 @@ index 49275e47..a16a7dc6 100644
        },
        (requestHeaders) => dio.download(
 diff --git a/lib/controller.dart b/lib/controller.dart
-index f8935c21..06d2a4c6 100644
+index f8935c21..05b02def 100644
 --- a/lib/controller.dart
 +++ b/lib/controller.dart
-@@ -704,6 +704,92 @@ class AppController {
+@@ -704,6 +704,104 @@ class AppController {
      }
    }
  
@@ -124,11 +124,23 @@ index f8935c21..06d2a4c6 100644
 +      // Тело подписки бывает не в UTF-8 (мусорные строки в cp1251,
 +      // битые байты): readAsString падал FileSystemException
 +      // «Failed to decode data using encoding 'utf-8'» ещё ДО терпимого
-+      // парсера — v2ray-подписки не обновлялись вовсе. Читаем байтами
-+      // и декодируем с allowMalformed: невалидные байты → U+FFFD,
-+      // парсер подписки мусорные строки отбрасывает (как в request.dart
-+      // и profile.dart — там уже так).
-+      final raw = await File(source.path).readAsBytes();
++      // парсера — v2ray-подписки не обновлялись вовсе. Читаем байтами:
++      // gzip-тело (магия 1F 8B — клиент не распаковал Content-Encoding)
++      // распаковываем, остальное декодируем с allowMalformed
++      // (невалидные байты → U+FFFD, терпимый парсер мусор отбрасывает).
++      // providerCacheBody строгий (v6.2): тело, которое не распознало
++      // приложение, ядру не передаётся — наверх уходит честная ошибка
++      // с началом тела вместо криптичного
++      // «yaml: control characters are not allowed, convert v2ray
++      // subscribe error: format invalid» из ядра.
++      List<int> raw = await File(source.path).readAsBytes();
++      if (raw.length >= 2 && raw[0] == 0x1f && raw[1] == 0x8b) {
++        try {
++          raw = gzip.decode(raw);
++        } on Object {
++          // не gzip, несмотря на магию — отдаём как есть
++        }
++      }
 +      return providerCacheBody(utf8.decode(raw, allowMalformed: true));
 +    } finally {
 +      final staging = File(downloadPath);
@@ -143,7 +155,7 @@ index f8935c21..06d2a4c6 100644
    Future<String> updateExpandedProviders(
      List<String> names, {
      String? content,
-@@ -718,10 +804,15 @@ class AppController {
+@@ -718,10 +816,15 @@ class AppController {
            .firstWhereOrNull((item) => item.name == name);
        if (provider != null) setProvider(provider.copyWith(isUpdating: true));
        try {
@@ -518,7 +530,7 @@ index adf142d9..79c73005 100644
      };
    } else {
 diff --git a/lib/models/profile.dart b/lib/models/profile.dart
-index 7a5a26ac..539fe44a 100644
+index 7a5a26ac..6139fe2b 100644
 --- a/lib/models/profile.dart
 +++ b/lib/models/profile.dart
 @@ -6,9 +6,11 @@ import 'dart:typed_data';
@@ -588,7 +600,7 @@ index 7a5a26ac..539fe44a 100644
        return _buildSubProviderWrapper(profile);
      }
    } catch (_) {}
-@@ -700,9 +736,79 @@ Future<String> _convertSubBodyIfNeeded(Profile profile, String content) async {
+@@ -700,21 +736,123 @@ Future<String> _convertSubBodyIfNeeded(Profile profile, String content) async {
    if (!isLinkList && !_base64BodyHasShareLinks(trimmed)) {
      return content;
    }
@@ -604,17 +616,27 @@ index 7a5a26ac..539fe44a 100644
 +/// не обновлялся и при старте застревал в force refresh. Тела,
 +/// которые ядро не осилит, конвертируются здесь в proxies:-список:
 +/// parseSubscriptionBody терпим к мусорным строкам (бросовые отбрасываются
-+/// с журналом), дубликаты имён получают суффиксы. Clash-yaml и чистые
-+/// списки ссылок возвращаются как есть — ядро разбирает их само.
++/// с журналом), дубликаты имён получают суффиксы. Clash-yaml и JSON
++/// проходят как есть.
++/// v6.2 — строгий режим: тело, которое приложение не распознало, ядру
++/// НЕ передаётся. Парсер ядра слабее приложения: на сыром мусоре
++/// (перехваченная страница, битый туннель с control-байтами) ядро падало
++/// криптично — «yaml: control characters are not allowed, convert v2ray
++/// subscribe error: format invalid». Теперь наверх уходит честная ошибка
++/// с началом тела.
 +String providerCacheBody(String body) {
++  // Control-байты в yaml запрещены («control characters are not
++  // allowed»): перехватчики и битые туннели втыкают их в мусорные
++  // страницы. Вычищаем до классификации (\t \n \r не трогаем).
++  body = body.replaceAll(
++    RegExp('[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]'),
++    '',
++  );
 +  if (_isMihomoConfigBody(body.trim())) {
 +    return body;
 +  }
 +  try {
 +    final nodes = parseSubscriptionBody(body);
-+    if (nodes.isEmpty) {
-+      return body;
-+    }
 +    ensureUniqueNames(nodes);
 +    final buffer = StringBuffer('proxies:');
 +    for (final node in nodes) {
@@ -622,8 +644,18 @@ index 7a5a26ac..539fe44a 100644
 +    }
 +    return buffer.toString();
 +  } on Object {
-+    return body;
++    final preview = _cacheBodyPreview(body);
++    throw Exception(
++      'тело подписки не распознано (мусор вместо списка узлов?)'
++      '${preview.isEmpty ? '' : ': "$preview"'}',
++    );
 +  }
++}
++
++/// Начало тела для сообщений об ошибках: одна строка, не длиннее ~120.
++String _cacheBodyPreview(String body, {int limit = 120}) {
++  final flat = body.replaceAll('\n', ' ').replaceAll('\r', ' ').trim();
++  return flat.length <= limit ? flat : '${flat.substring(0, limit)}…';
 +}
 +
 +/// Прогрев кэша http-провайдера: тело подписки, скачанное приложением
@@ -636,7 +668,9 @@ index 7a5a26ac..539fe44a 100644
 +/// из приложения передаёт тело ядру готовым content. Ошибки глушатся:
 +/// прогрев — оптимизация, минимум — прежнее поведение.
 +/// Тело пишется после providerCacheBody(): файл кэша обязателен к
-+/// парсингу ядром (см. выше).
++/// парсингу ядром (см. выше). v6.2: нераспознанное тело прогрев
++/// пропускает (providerCacheBody бросает) — мусор в кэш ядра не пишем,
++/// ядро остаётся с прежним содержимым кэша.
 +Future<void> seedSubProviderCache(
 +  Profile profile,
 +  String url,
@@ -668,7 +702,30 @@ index 7a5a26ac..539fe44a 100644
  /// Конверсия тела уже скачанной подписки (staging-файл) до импорта
  /// в ядро: текстовые тела-«не конфиги» оборачиваются в
  /// proxy-provider, стек mips нормализуется в gvisor. Бинарные тела
-@@ -772,3 +878,296 @@ Future<String> _buildSubProviderWrapper(Profile profile) async {
+ /// (zip/age) остаются как есть — их разбирает ядро.
+ Future<void> _convertSubBodyFileIfNeeded(Profile profile, String path) async {
+   final file = File(path);
+-  final List<int> raw;
++  List<int> raw;
+   try {
+     raw = await file.readAsBytes();
+   } catch (_) {
+     return;
+   }
++  // v6.2: gzip-тело (панель отдала Content-Encoding: gzip, а клиент не
++  // распаковал) распаковываем до декодирования — иначе yaml ядра падал
++  // «control characters are not allowed» (0x1F — control-байт).
++  if (raw.length >= 2 && raw[0] == 0x1f && raw[1] == 0x8b) {
++    try {
++      raw = gzip.decode(raw);
++    } on Object {
++      return; // битый gzip — бинарное тело, не трогаем
++    }
++  }
+   String text;
+   try {
+     text = utf8.decode(raw);
+@@ -772,3 +910,296 @@ Future<String> _buildSubProviderWrapper(Profile profile) async {
      ..writeln('  - MATCH,PROXY');
    return b.toString();
  }
