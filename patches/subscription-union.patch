@@ -1536,10 +1536,10 @@ index 4ac1df38..7a018cd0 100644
  export 'activate_box.dart';
  export 'wallpaper.dart';
 diff --git a/setup.dart b/setup.dart
-index ddd42d7..0758707 100644
+index ddd42d7..6663f37 100644
 --- a/setup.dart
 +++ b/setup.dart
-@@ -114,26 +114,222 @@ class Build {
+@@ -114,26 +114,234 @@ class Build {
  
    static String get distPath => join(current, 'dist');
  
@@ -1701,35 +1701,44 @@ index ddd42d7..0758707 100644
 +    return env;
 +  }
 +
-+  /// Init-скрипт gradle: зеркала Aliyun для Maven Central и
-+  /// Gradle Plugin Portal. Активен только при сборке BettboxR
++  /// Init-скрипт gradle: зеркала Aliyun для Maven Central, Google
++  /// Maven и Gradle Plugin Portal. Активен только при сборке BettboxR
 +  /// (env BETTBOXR_BUILD=1, выставляется prepareGradleEnvironment),
 +  /// локальные gradle-сборки остаются нетронутыми. beforeSettings
 +  /// выполняется ДО settings.gradle.kts каждого билда, включая
-+  /// included build flutter_tools/gradle (где падал kotlin-stdlib),
-+  /// поэтому зеркала идут первыми, штатные репозитории — fallback.
++  /// included build flutter_tools/gradle (где падали kotlin-stdlib,
++  /// androidx.annotation и AGP), поэтому зеркала идут первыми,
++  /// штатные репозитории — fallback.
 +  ///
-+  /// Важно: flutter-шаблон задает PREFER_SETTINGS, при котором
-+  /// добавление проектных репозиторий ломает сборку
++  /// Важно 1 (v5.7): flutter-шаблон задает PREFER_SETTINGS, при
++  /// котором добавление проектных репозиториев ломает сборку
 +  /// (InvalidUserCodeException в CI v5.6). settingsEvaluated
 +  /// переключает режим на PREFER_PROJECT ПОСЛЕ оценки settings:
 +  /// зеркала доступны на всех уровнях, settings-репозитории
 +  /// остаются fallback'ом, исключения о репозиториях не возникает.
++  ///
++  /// Важно 2 (v5.8): у included build flutter_tools/gradle неявные
++  /// settings без штатных репозиториев, поэтому без зеркала google
++  /// androidx и AGP искались только в aliyun public и не находились
++  /// (CI v5.7). Зеркало google добавлено на все уровни.
 +  static const String _gradleMirrorsInit = '''
 +import org.gradle.api.initialization.resolve.RepositoriesMode
 +
 +if (System.getenv('BETTBOXR_BUILD') != '1') { return }
 +
 +def mirrorPublic = 'https://maven.aliyun.com/repository/public'
++def mirrorGoogle = 'https://maven.aliyun.com/repository/google'
 +def mirrorPlugins = 'https://maven.aliyun.com/repository/gradle-plugin'
 +
 +beforeSettings { settings ->
 +    settings.pluginManagement.repositories {
 +        maven { url mirrorPlugins }
++        maven { url mirrorGoogle }
 +        maven { url mirrorPublic }
 +    }
 +    try {
 +        settings.dependencyResolutionManagement.repositories {
++            maven { url mirrorGoogle }
 +            maven { url mirrorPublic }
 +        }
 +    } catch (Throwable ignored) {
@@ -1751,16 +1760,19 @@ index ddd42d7..0758707 100644
 +
 +// Проектные и buildscript-репозитории каждого билда запуска (main +
 +// included builds; срабатывает отдельно на каждом): kotlin-stdlib
-+// приходил с 429 именно из classpath project :gradle (flutter_tools).
++// приходил с 429, androidx/AGP не находились — оба из project :gradle
++// (flutter_tools).
 +projectsLoaded { grad ->
 +    grad.rootProject.allprojects {
 +        buildscript {
 +            repositories {
 +                maven { url mirrorPlugins }
++                maven { url mirrorGoogle }
 +                maven { url mirrorPublic }
 +            }
 +        }
 +        repositories {
++            maven { url mirrorGoogle }
 +            maven { url mirrorPublic }
 +        }
 +    }
@@ -1770,7 +1782,7 @@ index ddd42d7..0758707 100644
    static String getTags(BuildItem buildItem, {bool standard = false}) {
      if (!standard) {
        return 'no_easytier,no_tailscale,no_zerotier,no_fake_tcp,with_low_memory';
-@@ -416,19 +612,23 @@ class Build {
+@@ -416,19 +624,23 @@ class Build {
  
    static const List<AssetDownloadItem> assetDownloadItems = [
      AssetDownloadItem(
@@ -1798,7 +1810,7 @@ index ddd42d7..0758707 100644
        fileName: 'BundleMRS.7z',
      ),
    ];
-@@ -622,7 +822,8 @@ class BuildCommand extends Command<void> {
+@@ -622,7 +834,8 @@ class BuildCommand extends Command<void> {
      );
      argParser.addOption(
        'core-hash',
@@ -1808,7 +1820,7 @@ index ddd42d7..0758707 100644
      );
      argParser.addOption(
        'env',
-@@ -640,7 +841,8 @@ class BuildCommand extends Command<void> {
+@@ -640,7 +853,8 @@ class BuildCommand extends Command<void> {
      );
      argParser.addFlag(
        'standard',
@@ -1818,7 +1830,7 @@ index ddd42d7..0758707 100644
      );
      argParser.addOption(
        'core-version',
-@@ -1031,6 +1233,7 @@ class BuildCommand extends Command<void> {
+@@ -1031,6 +1245,7 @@ class BuildCommand extends Command<void> {
              ? ' --build-target-platform ${defaultTargets.join(",")} --description ${standard ? 'standard-universal' : 'universal'}'
              : ',split-per-abi --build-target-platform ${defaultTargets.join(",")}${standard ? ' --description standard' : ''}';
  
@@ -1826,7 +1838,7 @@ index ddd42d7..0758707 100644
          unawaited(
            _buildDistributor(
              target: target,
-@@ -1039,6 +1242,7 @@ class BuildCommand extends Command<void> {
+@@ -1039,6 +1254,7 @@ class BuildCommand extends Command<void> {
              env: env,
              suffix: appAssetSuffix,
              standard: standard,
@@ -1834,7 +1846,7 @@ index ddd42d7..0758707 100644
            ),
          );
          return;
-@@ -1087,7 +1291,8 @@ class AutoBuildCommand extends Command<void> {
+@@ -1087,7 +1303,8 @@ class AutoBuildCommand extends Command<void> {
    AutoBuildCommand() {
      argParser.addOption(
        'device-id',
@@ -1844,7 +1856,7 @@ index ddd42d7..0758707 100644
      );
      argParser.addOption(
        'arch',
-@@ -1119,7 +1324,8 @@ class AutoBuildCommand extends Command<void> {
+@@ -1119,7 +1336,8 @@ class AutoBuildCommand extends Command<void> {
      );
      argParser.addFlag(
        'standard',
