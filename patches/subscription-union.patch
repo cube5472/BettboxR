@@ -70,7 +70,7 @@ index f8935c21..3f8f6d30 100644
 +    try {
 +      final file = File(await appPath.getProfilePath(profile.id));
 +      if (!await file.exists()) return null;
-+      final doc = yaml.loadYaml(await file.readAsString());
++      final doc = loadYaml(await file.readAsString());
 +      final providers = doc['proxy-providers'];
 +      if (providers is! Map) return null;
 +      final entry = providers[name];
