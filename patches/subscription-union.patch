@@ -1,5 +1,5 @@
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index 076aa61..2088f34 100644
+index 076aa617..2088f349 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
 @@ -18,7 +18,24 @@ val isRelease = mStoreFile.exists() && mStorePassword != null && mKeyAlias != nu
@@ -29,7 +29,7 @@ index 076aa61..2088f34 100644
      compileOptions {
          sourceCompatibility = JavaVersion.VERSION_17
 diff --git a/lib/common/request.dart b/lib/common/request.dart
-index 49275e4..a16a7dc 100644
+index 49275e47..a16a7dc6 100644
 --- a/lib/common/request.dart
 +++ b/lib/common/request.dart
 @@ -318,8 +318,12 @@ class Request {
@@ -47,10 +47,10 @@ index 49275e4..a16a7dc 100644
        },
        (requestHeaders) => dio.download(
 diff --git a/lib/controller.dart b/lib/controller.dart
-index f8935c2..1ddd491 100644
+index f8935c21..06d2a4c6 100644
 --- a/lib/controller.dart
 +++ b/lib/controller.dart
-@@ -704,6 +704,84 @@ class AppController {
+@@ -704,6 +704,92 @@ class AppController {
      }
    }
  
@@ -121,7 +121,15 @@ index f8935c2..1ddd491 100644
 +        userAgent: providerUa,
 +        extraHeaders: spoofHeaders,
 +      );
-+      return providerCacheBody(await File(source.path).readAsString());
++      // Тело подписки бывает не в UTF-8 (мусорные строки в cp1251,
++      // битые байты): readAsString падал FileSystemException
++      // «Failed to decode data using encoding 'utf-8'» ещё ДО терпимого
++      // парсера — v2ray-подписки не обновлялись вовсе. Читаем байтами
++      // и декодируем с allowMalformed: невалидные байты → U+FFFD,
++      // парсер подписки мусорные строки отбрасывает (как в request.dart
++      // и profile.dart — там уже так).
++      final raw = await File(source.path).readAsBytes();
++      return providerCacheBody(utf8.decode(raw, allowMalformed: true));
 +    } finally {
 +      final staging = File(downloadPath);
 +      if (await staging.exists()) {
@@ -135,7 +143,7 @@ index f8935c2..1ddd491 100644
    Future<String> updateExpandedProviders(
      List<String> names, {
      String? content,
-@@ -718,10 +796,15 @@ class AppController {
+@@ -718,10 +804,15 @@ class AppController {
            .firstWhereOrNull((item) => item.name == name);
        if (provider != null) setProvider(provider.copyWith(isUpdating: true));
        try {
@@ -153,7 +161,7 @@ index f8935c2..1ddd491 100644
            changed = true;
          }
 diff --git a/lib/generator/generator_core.dart b/lib/generator/generator_core.dart
-index adf142d..79c7300 100644
+index adf142d9..79c73005 100644
 --- a/lib/generator/generator_core.dart
 +++ b/lib/generator/generator_core.dart
 @@ -1364,7 +1364,16 @@ final RegExp _proxyLinkSchemeRe = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*://');
@@ -510,7 +518,7 @@ index adf142d..79c7300 100644
      };
    } else {
 diff --git a/lib/models/profile.dart b/lib/models/profile.dart
-index 7a5a26a..539fe44 100644
+index 7a5a26ac..539fe44a 100644
 --- a/lib/models/profile.dart
 +++ b/lib/models/profile.dart
 @@ -6,9 +6,11 @@ import 'dart:typed_data';
@@ -958,7 +966,7 @@ index 7a5a26a..539fe44 100644
 +  return patched;
 +}
 diff --git a/lib/views/generator_view.dart b/lib/views/generator_view.dart
-index 7f8ae70..65f0747 100644
+index 7f8ae70d..65f07475 100644
 --- a/lib/views/generator_view.dart
 +++ b/lib/views/generator_view.dart
 @@ -185,6 +185,22 @@ class _GeneratorViewState extends ConsumerState<GeneratorView> {
@@ -1407,7 +1415,7 @@ index 7f8ae70..65f0747 100644
        reserveSubscriptions: _reserveSubs
            .map(
 diff --git a/lib/views/profiles/edit_profile.dart b/lib/views/profiles/edit_profile.dart
-index d8d58fd..dd77869 100644
+index d8d58fd1..dd778690 100644
 --- a/lib/views/profiles/edit_profile.dart
 +++ b/lib/views/profiles/edit_profile.dart
 @@ -133,6 +133,7 @@ class EditProfileViewState extends State<EditProfileView> {
@@ -1463,9 +1471,50 @@ index d8d58fd..dd77869 100644
          ListItem(
            title: Column(
              crossAxisAlignment: CrossAxisAlignment.start,
+diff --git a/lib/views/proxies/proxies.dart b/lib/views/proxies/proxies.dart
+index 68603072..1672f633 100644
+--- a/lib/views/proxies/proxies.dart
++++ b/lib/views/proxies/proxies.dart
+@@ -141,11 +141,18 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
+           appController.setProvider(provider.copyWith(isUpdating: true));
+           String message = '';
+           try {
++            // Принудительное обновление: тело качает приложение (Dio +
++            // подмена клиента + конверсия v2ray-текста в proxies:),
++            // ядру передаётся готовый content (updateExpandedProviders).
++            // Прямой запрос ядра к панели при недоступной сети висел
++            // в ретраях до 45с таймаута («action потерян?»), при
++            // доступной — падал «cannot unmarshal !!str» на
++            // v2ray-подписках с мусорными строками.
+             // 45с: феч ядра ограничен 20с контекстом (DefaultHttpTimeout),
+             // а invoke на своём 60с таймауте молча возвращает '' — свой
+             // 45с бьёт раньше и делает провал видимым.
+-            message = await clashCore
+-                .updateExternalProvider(providerName: provider.name)
++            message = await appController
++                .updateExpandedProviders([provider.name])
+                 .timeout(
+                   const Duration(seconds: 45),
+                   onTimeout: () => throw TimeoutException(
+@@ -168,7 +175,14 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
+             commonPrint.warn(
+               'ForceUpdate[${provider.name}]: ошибка — $message',
+             );
+-            messages.add('${provider.name}: $message \n');
++            // updateExpandedProviders уже помечает ошибку именем
++            // провайдера («subscription: …»), таймаут .timeout — нет.
++            // Без проверки в окне подсказки выходил двойной префикс
++            // «subscription: subscription: …».
++            final text = message.startsWith('${provider.name}: ')
++                ? message
++                : '${provider.name}: $message';
++            messages.add('$text \n');
+             continue;
+           }
+           commonPrint.log(
 diff --git a/lib/widgets/user_agent_dialog.dart b/lib/widgets/user_agent_dialog.dart
 new file mode 100644
-index 0000000..295d82f
+index 00000000..295d82f2
 --- /dev/null
 +++ b/lib/widgets/user_agent_dialog.dart
 @@ -0,0 +1,94 @@
@@ -1563,33 +1612,8 @@ index 0000000..295d82f
 +    );
 +  }
 +}
-diff --git a/lib/views/proxies/proxies.dart b/lib/views/proxies/proxies.dart
-index 6860307..0a52a74 100644
---- a/lib/views/proxies/proxies.dart
-+++ b/lib/views/proxies/proxies.dart
-@@ -141,11 +141,18 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
-           appController.setProvider(provider.copyWith(isUpdating: true));
-           String message = '';
-           try {
-+            // Принудительное обновление: тело качает приложение (Dio +
-+            // подмена клиента + конверсия v2ray-текста в proxies:),
-+            // ядру передаётся готовый content (updateExpandedProviders).
-+            // Прямой запрос ядра к панели при недоступной сети висел
-+            // в ретраях до 45с таймаута («action потерян?»), при
-+            // доступной — падал «cannot unmarshal !!str» на
-+            // v2ray-подписках с мусорными строками.
-             // 45с: феч ядра ограничен 20с контекстом (DefaultHttpTimeout),
-             // а invoke на своём 60с таймауте молча возвращает '' — свой
-             // 45с бьёт раньше и делает провал видимым.
--            message = await clashCore
--                .updateExternalProvider(providerName: provider.name)
-+            message = await appController
-+                .updateExpandedProviders([provider.name])
-                 .timeout(
-                   const Duration(seconds: 45),
-                   onTimeout: () => throw TimeoutException(
 diff --git a/lib/widgets/widgets.dart b/lib/widgets/widgets.dart
-index 4ac1df3..7a018cd 100644
+index 4ac1df38..7a018cd0 100644
 --- a/lib/widgets/widgets.dart
 +++ b/lib/widgets/widgets.dart
 @@ -29,6 +29,7 @@ export 'slider.dart';
@@ -1601,7 +1625,7 @@ index 4ac1df3..7a018cd 100644
  export 'activate_box.dart';
  export 'wallpaper.dart';
 diff --git a/setup.dart b/setup.dart
-index ddd42d7..6663f37 100644
+index ddd42d79..6663f37d 100644
 --- a/setup.dart
 +++ b/setup.dart
 @@ -114,26 +114,234 @@ class Build {
