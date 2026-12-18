@@ -29,9 +29,27 @@ index 076aa617..2088f349 100644
      compileOptions {
          sourceCompatibility = JavaVersion.VERSION_17
 diff --git a/lib/common/request.dart b/lib/common/request.dart
-index 49275e47..a16a7dc6 100644
+index 49275e47..9ea14107 100644
 --- a/lib/common/request.dart
 +++ b/lib/common/request.dart
+@@ -241,7 +241,7 @@ class Request {
+     );
+   }
+ 
+-  (String, Map<String, dynamic>) _authorizedRequest(String url) {
++  (String, Map<String, String>) _authorizedRequest(String url) {
+     String? userInfo;
+     String requestUrl = url;
+ 
+@@ -265,7 +265,7 @@ class Request {
+       }
+     }
+ 
+-    final headers = <String, dynamic>{'Connection': 'close'};
++    final headers = <String, String>{'Connection': 'close'};
+     if (userInfo != null && userInfo.isNotEmpty) {
+       final auth = base64Encode(utf8.encode(userInfo));
+       headers['Authorization'] = 'Basic $auth';
 @@ -318,8 +318,12 @@ class Request {
      final response = await _withPlainEncodingRetry(
        {
@@ -530,7 +548,7 @@ index adf142d9..79c73005 100644
      };
    } else {
 diff --git a/lib/models/profile.dart b/lib/models/profile.dart
-index 7a5a26ac..6139fe2b 100644
+index 7a5a26ac..1b5a6325 100644
 --- a/lib/models/profile.dart
 +++ b/lib/models/profile.dart
 @@ -6,9 +6,11 @@ import 'dart:typed_data';
@@ -811,7 +829,7 @@ index 7a5a26ac..6139fe2b 100644
 +      );
 +      final status = res.statusCode ?? 0;
 +      if (status < 200 || status >= 400) continue;
-+      final probeText = res.data ?? '';
++      final probeText = res.data as String? ?? '';
 +      final probeNodes = _parseSubResponseNodes(
 +        Uint8List.fromList(utf8.encode(probeText)),
 +      );
