@@ -947,10 +947,9 @@ index 912f2600..c9049f46 100644
      }
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/ColdStart.kt b/android/app/src/main/kotlin/com/appshub/bettbox/ColdStart.kt
 new file mode 100644
-index 00000000..2b3f7001
 --- /dev/null
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/ColdStart.kt
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,337 @@
 +package com.appshub.bettbox
 +
 +import android.content.Context
@@ -1133,7 +1132,29 @@ index 00000000..2b3f7001
 +        val message = setupMessage(result)
 +        if (message.isNotEmpty()) return fail("Quick start failed: $message")
 +        val options = vpnOptions() ?: return fail("Read VPN options failed")
-+        if (options.enable && !vpnPermitted()) return fail("VPN permission required")
++        if (options.enable && !vpnPermitted()) {
++            // Диалог разрешения можно показать только при живой активити
++            // (приложение открыто): запрашиваем и продолжаем старт из колбэка.
++            // Без активити (загрузка устройства, фон) система всё равно не дала
++            // бы открыть окно — фиксируем отказ как раньше.
++            val appPlugin = GlobalState.getCurrentAppPlugin()
++            if (appPlugin == null || !appPlugin.canShowVpnPermissionDialog) {
++                return fail("VPN permission required")
++            }
++            withContext(Dispatchers.Main) {
++                appPlugin.requestVpnPermission {
++                    scope.launch {
++                        if (!vpnPermitted()) return@launch fail("VPN permission denied")
++                        continueLaunch(snapshot, options)
++                    }
++                }
++            }
++            return
++        }
++        continueLaunch(snapshot, options)
++    }
++
++    private suspend fun continueLaunch(snapshot: Snapshot, options: VpnOptions) {
 +        GlobalState.isNotificationHighPriority = snapshot.highPriorityNotification
 +        withContext(Dispatchers.Main) { VpnPlugin.handleStart(options) }
 +        SmartAutoStop.check(delayMs = SMART_CHECK_DELAY_MS)
@@ -1766,7 +1787,6 @@ index 00000000..c639ae39
 +    fun networkKey(ips: List<String>): String = ips.toSet().sorted().joinToString(",")
 +}
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/AppPlugin.kt b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/AppPlugin.kt
-index 98c91019..e2aca402 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/AppPlugin.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/AppPlugin.kt
 @@ -3,9 +3,11 @@ package com.appshub.bettbox.plugins
@@ -2056,14 +2076,14 @@ index 98c91019..e2aca402 100644
 -        if (packages.isNotEmpty()) return@withContext packages
 -        val pm = BettboxApplication.getAppContext().packageManager ?: return@withContext emptyList()
 -        val selfPackageName = BettboxApplication.getAppContext().packageName
-+    private suspend fun getPackageIconPath(packageName: String, forceRefresh: Boolean = false): String? =
-+        ensurePackageIconFile(packageName, forceRefresh)?.absolutePath
- 
+-
 -        packages.addAll(pm.getInstalledPackages(0).mapNotNull { packageInfo ->
 -            val packageName = packageInfo.packageName ?: return@mapNotNull null
 -            if (packageName == selfPackageName) return@mapNotNull null
 -            val appInfo = packageInfo.applicationInfo ?: return@mapNotNull null
--
++    private suspend fun getPackageIconPath(packageName: String, forceRefresh: Boolean = false): String? =
++        ensurePackageIconFile(packageName, forceRefresh)?.absolutePath
+ 
 -            val label = runCatching { appInfo.loadLabel(pm).toString() }.getOrDefault(packageName)
 -            val system = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
 -            val internet = runCatching {
@@ -2119,7 +2139,18 @@ index 98c91019..e2aca402 100644
      private suspend fun getPackagesToList(forceRefresh: Boolean = false): List<Map<String, Any>> =
          getPackages(forceRefresh).map {
              mapOf(
-@@ -427,12 +577,35 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware
+@@ -408,6 +558,10 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware
+         }
+     }
+ 
++    /** Есть ли активити, через которую можно показать системный диалог VPN. */
++    val canShowVpnPermissionDialog: Boolean
++        get() = activityRef?.get() != null
++
+     fun requestVpnPermission(callBack: () -> Unit) {
+         vpnCallBack = callBack
+         val intent = runCatching { VpnService.prepare(BettboxApplication.getAppContext()) }.getOrNull()
+@@ -427,12 +581,35 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware
      }
  
      fun requestNotificationsPermission() {
@@ -2160,7 +2191,7 @@ index 98c91019..e2aca402 100644
      }
  
      suspend fun getText(text: String): String? = withContext(Dispatchers.Default) {
-@@ -508,20 +681,33 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware
+@@ -508,20 +685,33 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware
          activityRef = null
          cachedTaskId = null
          isActivityAttached = false
@@ -2196,7 +2227,7 @@ index 98c91019..e2aca402 100644
          return true
      }
  
-@@ -547,27 +733,6 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware
+@@ -547,27 +737,6 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware
              }
      }
  
@@ -2224,7 +2255,7 @@ index 98c91019..e2aca402 100644
      private fun hasPackageListPermission(): Boolean {
          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true
          val context = BettboxApplication.getAppContext()
-@@ -592,13 +757,30 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware
+@@ -592,13 +761,30 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware
          ContextCompat.checkSelfPermission(BettboxApplication.getAppContext(), Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
  
      private fun openAppSettings() {
@@ -3877,7 +3908,6 @@ index 7a0c9d82..45f8e5ec 100644
          // Флаг страны ноды живёт только вместе с сервисом.
          NodeFlagNotification.cancel(this)
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpnService.kt b/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpnService.kt
-index 83e4dcca..969f9e95 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpnService.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpnService.kt
 @@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
@@ -3888,7 +3918,7 @@ index 83e4dcca..969f9e95 100644
  import android.net.ProxyInfo
  import android.net.VpnService
  import android.os.Binder
-@@ -14,7 +15,10 @@ import android.os.Parcel
+@@ -14,21 +15,39 @@ import android.os.Parcel
  import android.os.PowerManager
  import android.util.Log
  import androidx.core.app.NotificationCompat
@@ -3899,7 +3929,12 @@ index 83e4dcca..969f9e95 100644
  import com.appshub.bettbox.extensions.getIpv4RouteAddress
  import com.appshub.bettbox.extensions.getIpv6RouteAddress
  import com.appshub.bettbox.extensions.toCIDR
-@@ -26,9 +30,23 @@ import kotlinx.coroutines.CoroutineScope
+ import com.appshub.bettbox.models.AccessControlMode
+ import com.appshub.bettbox.models.VpnOptions
++import com.appshub.bettbox.plugins.ServicePlugin
+ import com.appshub.bettbox.plugins.VpnPlugin
+ import com.appshub.bettbox.R
+ import kotlinx.coroutines.CoroutineScope
  import kotlinx.coroutines.Dispatchers
  import kotlinx.coroutines.launch
  
@@ -3923,7 +3958,7 @@ index 83e4dcca..969f9e95 100644
  
          // Живой экземпляр VPN-сервиса: нужен MainActivity для
          // VpnService.protect(socket) в защищённом фетче подписок
-@@ -36,8 +54,7 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -36,8 +55,7 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
          // выключен, экземпляра нет — защита не требуется, сокет и так
          // идёт напрямую.
          @Volatile
@@ -3933,7 +3968,7 @@ index 83e4dcca..969f9e95 100644
  
      @Volatile
      private var isStopped = false
-@@ -45,6 +62,10 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -45,6 +63,10 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
      @Volatile
      private var hasStartedForeground = false
  
@@ -3944,7 +3979,7 @@ index 83e4dcca..969f9e95 100644
      private var unlockReceiver: BroadcastReceiver? = null
      private val fairMemoryHelper = FairMemoryHelper(TAG)
      
-@@ -70,13 +91,16 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -70,13 +92,16 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
              override fun onReceive(context: Context?, intent: Intent?) {
                  when (intent?.action) {
                      Intent.ACTION_SCREEN_OFF -> {
@@ -3963,7 +3998,7 @@ index 83e4dcca..969f9e95 100644
                  lastNotificationText = null
                  resetNotificationBuilder()
                  CoroutineScope(Dispatchers.Main).launch {
-@@ -89,13 +113,21 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -89,13 +114,21 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
              addAction(Intent.ACTION_SCREEN_ON)
              addAction(Intent.ACTION_SCREEN_OFF)
          }
@@ -3987,7 +4022,7 @@ index 83e4dcca..969f9e95 100644
      }
  
      override suspend fun start(options: VpnOptions): Int = with(Builder()) {
-@@ -105,8 +137,10 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -105,8 +138,10 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
              Log.d("addAddress", "address: ${cidr.address} prefixLength:${cidr.prefixLength}")
              val routes = options.getIpv4RouteAddress()
              if (routes.isNotEmpty()) {
@@ -4000,7 +4035,7 @@ index 83e4dcca..969f9e95 100644
              } else {
                  addRoute("0.0.0.0", 0)
              }
-@@ -155,8 +189,14 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -155,8 +190,14 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
          if (Build.VERSION.SDK_INT >= 29) setMetered(false)
          if (options.allowBypass) allowBypass()
  
@@ -4017,7 +4052,7 @@ index 83e4dcca..969f9e95 100644
          }
  
          val fd = runCatching { establish()?.detachFd() }.getOrElse { e ->
-@@ -164,14 +204,45 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -164,14 +205,45 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
              null
          }
          if (fd != null && fd > 0) {
@@ -4063,7 +4098,7 @@ index 83e4dcca..969f9e95 100644
          if (intent?.action == "UPDATE_NOTIFICATION_SPEED") {
              val profileName = intent.getStringExtra("profileName") ?: ""
              val speedInfo = intent.getStringExtra("speedInfo") ?: ""
-@@ -181,19 +252,21 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -181,19 +253,21 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
                      updateNotificationSpeed(profileName, speedInfo)
                  }
              }
@@ -4094,7 +4129,7 @@ index 83e4dcca..969f9e95 100644
          if (isStopped) return
          isStopped = true
          hasStartedForeground = false
-@@ -308,7 +381,9 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -308,7 +382,9 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
      override fun onTrimMemory(level: Int) {
          super.onTrimMemory(level)
          if (level == 10 || level == 15 || level >= 40) {
@@ -4105,7 +4140,7 @@ index 83e4dcca..969f9e95 100644
          }
      }
  
-@@ -320,7 +395,7 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -320,7 +396,7 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
          override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean =
              runCatching {
                  super.onTransact(code, data, reply, flags).also { success ->
@@ -4114,7 +4149,7 @@ index 83e4dcca..969f9e95 100644
                  }
              }.getOrElse { Log.e(TAG, "onTransact failed: ${it.message}"); false }
      }
-@@ -340,8 +415,10 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -340,8 +416,10 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
      override fun onRevoke() {
          // VPN отозван системой — защищённый фетч больше невозможен.
          current = null
@@ -404931,7 +404966,6 @@ index cb83facd..c7b13ab3 100644
 +  dart: ">=3.13.0 <4.0.0"
 +  flutter: ">=3.47.0"
 diff --git a/pubspec.yaml b/pubspec.yaml
-index ac94553b..e168f89e 100644
 --- a/pubspec.yaml
 +++ b/pubspec.yaml
 @@ -1,11 +1,12 @@
@@ -404939,7 +404973,7 @@ index ac94553b..e168f89e 100644
  description: A multi-platform proxy client based on Mihomo, simple and easy to use, open-source and ad-free.
  publish_to: 'none'
 -version: 1.19.4+2026100101
-+version: 1.20.6+2026122401
++version: 1.20.6+2026122501
  environment:
 -  sdk: '>=3.9.0 <4.0.0'
 +  sdk: '>=3.13.0 <4.0.0'
