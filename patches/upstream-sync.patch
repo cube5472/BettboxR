@@ -2569,7 +2569,7 @@ index f1ab5fb2..e98f25fa 100644
          }
      }
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt
-index 1c4f04b..518c1a1 100644
+index 1c4f04bd..44bd1c66 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt
 @@ -9,20 +9,29 @@ import android.net.LinkProperties
@@ -2602,15 +2602,16 @@ index 1c4f04b..518c1a1 100644
  import com.appshub.bettbox.modules.SuspendModule
  import com.appshub.bettbox.receivers.PauseResumeReceiver
  import com.appshub.bettbox.services.BaseServiceInterface
-@@ -35,6 +44,7 @@ import io.flutter.embedding.engine.plugins.FlutterPlugin
+@@ -35,6 +44,8 @@ import io.flutter.embedding.engine.plugins.FlutterPlugin
  import io.flutter.plugin.common.BinaryMessenger
  import io.flutter.plugin.common.MethodCall
  import io.flutter.plugin.common.MethodChannel
 +import com.appshub.bettbox.services.UnderlyingNetworkMode
++import com.appshub.bettbox.services.stopServiceCompat
  import kotlinx.coroutines.CoroutineScope
  import kotlinx.coroutines.SupervisorJob
  import kotlinx.coroutines.Dispatchers
-@@ -45,6 +55,7 @@ import kotlinx.coroutines.isActive
+@@ -45,6 +56,7 @@ import kotlinx.coroutines.isActive
  import kotlinx.coroutines.launch
  import kotlinx.coroutines.withContext
  import kotlinx.coroutines.withTimeoutOrNull
@@ -2618,7 +2619,7 @@ index 1c4f04b..518c1a1 100644
  import java.net.Inet6Address
  import java.net.InetSocketAddress
  import java.net.NetworkInterface
-@@ -54,6 +65,11 @@ import java.util.concurrent.atomic.AtomicBoolean
+@@ -54,6 +66,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  import kotlin.concurrent.withLock
  
  data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
@@ -2630,7 +2631,7 @@ index 1c4f04b..518c1a1 100644
      @Volatile
      private var bettBoxService: BaseServiceInterface? = null
      @Volatile
-@@ -63,12 +79,25 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -63,12 +80,25 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      private var isBind = false
      private val isBinding = AtomicBoolean(false)
  
@@ -2656,7 +2657,7 @@ index 1c4f04b..518c1a1 100644
      /// Сторож утечек: живёт в сервисном процессе, пока поднят VPN
      private var leakWatchdog: LeakWatchdog? = null
  
-@@ -77,10 +106,14 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -77,10 +107,14 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      private var pauseJob: Job? = null
  
      @Volatile
@@ -2674,7 +2675,7 @@ index 1c4f04b..518c1a1 100644
  
      @Volatile
      private var lastNotificationResumeAt = 0L
-@@ -92,10 +125,10 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -92,10 +126,10 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      }
  
      private var bindTimeoutJob: Job? = null
@@ -2686,7 +2687,7 @@ index 1c4f04b..518c1a1 100644
  
      private val connection = object : ServiceConnection {
          override fun onServiceConnected(className: ComponentName, service: IBinder) {
-@@ -131,6 +164,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -131,6 +165,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          if (job.isCancelled) {
              job = SupervisorJob()
              scope = CoroutineScope(Dispatchers.Default + job as kotlin.coroutines.CoroutineContext)
@@ -2694,7 +2695,7 @@ index 1c4f04b..518c1a1 100644
          }
  
          val channel = MethodChannel(flutterPluginBinding.binaryMessenger, "vpn")
-@@ -151,6 +185,9 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -151,6 +186,9 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              }
          }
  
@@ -2704,7 +2705,7 @@ index 1c4f04b..518c1a1 100644
          scope.launch {
              var dns = when {
                  lastDns.isNotBlank() -> lastDns
-@@ -161,11 +198,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -161,11 +199,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  dns = getCurrentDns()
                  if (dns.isNotBlank()) lastDns = dns
              }
@@ -2717,7 +2718,7 @@ index 1c4f04b..518c1a1 100644
          }
  
          if (GlobalState.currentRunState == RunState.START && bettBoxService == null) {
-@@ -187,6 +220,20 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -187,6 +221,20 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          }
      }
  
@@ -2738,7 +2739,7 @@ index 1c4f04b..518c1a1 100644
      override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
          when (call.method) {
              "start" -> {
-@@ -221,9 +268,12 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -221,9 +269,12 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  result.success(getCurrentDns())
              }
  
@@ -2754,7 +2755,7 @@ index 1c4f04b..518c1a1 100644
                  result.success(true)
              }
  
-@@ -231,6 +281,15 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -231,6 +282,15 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  result.success(GlobalState.isSmartStopped)
              }
  
@@ -2770,7 +2771,7 @@ index 1c4f04b..518c1a1 100644
              "smartStop" -> {
                  handleSmartStop()
                  result.success(true)
-@@ -253,11 +312,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -253,11 +313,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              "getPauseState" -> {
                  result.success(mapOf("until" to GlobalState.pauseUntilWallClock))
              }
@@ -2782,7 +2783,7 @@ index 1c4f04b..518c1a1 100644
  
              "updateNotificationSpeed" -> {
                  handleUpdateNotificationSpeed(
-@@ -288,10 +342,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -288,10 +343,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              }
          }
      }
@@ -2793,7 +2794,7 @@ index 1c4f04b..518c1a1 100644
  
      /// Системная часть стелс-проверки (экран живёт в UI-процессе, где
      /// Dart-геттер `vpn` равен null, поэтому вызов идёт прямо в канал).
-@@ -351,6 +401,8 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -351,6 +402,8 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          )
      }
  
@@ -2802,7 +2803,7 @@ index 1c4f04b..518c1a1 100644
      private fun getActivePhysicalNetworks(): Set<Network> {
          val current = networks
          if (current.isNotEmpty()) return current
-@@ -366,8 +418,15 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -366,8 +419,15 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          return cm.activeNetwork?.takeIf(isPhysical)?.let { setOf(it) } ?: emptySet()
      }
  
@@ -2819,7 +2820,7 @@ index 1c4f04b..518c1a1 100644
              connectivity?.getLinkProperties(network)
                  ?.linkAddresses
                  ?.mapNotNull { it.address }
-@@ -381,7 +440,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -381,7 +441,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      }
  
      fun getLocalGateways(): List<String> = runCatching {
@@ -2828,7 +2829,7 @@ index 1c4f04b..518c1a1 100644
              connectivity?.getLinkProperties(network)
                  ?.routes
                  ?.filter { it.isDefaultRoute() }
-@@ -398,50 +457,261 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -398,50 +458,261 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          emptyList()
      }
  
@@ -3110,7 +3111,7 @@ index 1c4f04b..518c1a1 100644
          }.toSet()
          return when {
              dnsSet.isNotEmpty() -> dnsSet.joinToString(",")
-@@ -451,9 +721,9 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -451,9 +722,9 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
  
      private fun getAllNetworksDns(): String {
          return runCatching {
@@ -3122,7 +3123,7 @@ index 1c4f04b..518c1a1 100644
          }.getOrElse { "" }
      }
  
-@@ -462,18 +732,20 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -462,18 +733,20 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      private val callback = object : ConnectivityManager.NetworkCallback() {
          override fun onAvailable(network: Network) {
              networks.add(network)
@@ -3145,7 +3146,7 @@ index 1c4f04b..518c1a1 100644
          }
  
          override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-@@ -489,6 +761,17 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -489,6 +762,17 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
      }.build()
  
@@ -3163,7 +3164,7 @@ index 1c4f04b..518c1a1 100644
      private fun registerNetworkCallback() {
          if (!networkCallbackRegistered.compareAndSet(false, true)) return
          runCatching {
-@@ -497,73 +780,76 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -497,73 +781,76 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          }.onFailure {
              networkCallbackRegistered.set(false)
              android.util.Log.e("VpnPlugin", "Failed to register network callback: ${it.message}")
@@ -3286,7 +3287,7 @@ index 1c4f04b..518c1a1 100644
      private suspend fun startForeground() {
          val shouldUpdate = GlobalState.runLock.withLock {
              GlobalState.currentRunState == RunState.START || GlobalState.isSmartStopped
-@@ -575,21 +861,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -575,21 +862,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          } catch (e: Exception) {
              android.util.Log.e("VpnPlugin", "startForeground error: ${e.message}")
          }
@@ -3309,7 +3310,7 @@ index 1c4f04b..518c1a1 100644
      }
  
      fun handleUpdateNotificationSpeed(profileName: String, speedInfo: String) {
-@@ -600,14 +872,82 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -600,14 +873,82 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              GlobalState.isSpeedNotificationEnabled = true
          }
          updateNotificationSpeed(profileName, speedInfo)
@@ -3394,7 +3395,7 @@ index 1c4f04b..518c1a1 100644
              }
          }
      }
-@@ -658,36 +998,30 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -658,36 +999,30 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
  
      private fun handleStartService() {
          if (GlobalState.isCurrentlyStopping()) {
@@ -3445,7 +3446,7 @@ index 1c4f04b..518c1a1 100644
                  val startAllowed = GlobalState.runLock.withLock {
                      if (GlobalState.currentRunState == RunState.START) {
                          android.util.Log.d("VpnPlugin", "Service already running, refreshing notification")
-@@ -699,6 +1033,9 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -699,6 +1034,9 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                          GlobalState.updateRunState(RunState.STOP)
                          return@withLock false
                      }
@@ -3455,7 +3456,7 @@ index 1c4f04b..518c1a1 100644
                      GlobalState.updateRunState(RunState.START)
                      lastStartForegroundParams = null
                      true
-@@ -706,7 +1043,16 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -706,7 +1044,16 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
  
                  if (!startAllowed || currentOptions == null) return@launch
  
@@ -3473,7 +3474,7 @@ index 1c4f04b..518c1a1 100644
              } catch (e: Exception) {
                  android.util.Log.e("VpnPlugin", "Fatal error in start flow: ${e.message}")
                  GlobalState.updateRunState(RunState.STOP)
-@@ -714,11 +1060,39 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -714,11 +1061,39 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          }
      }
  
@@ -3515,7 +3516,7 @@ index 1c4f04b..518c1a1 100644
          var fd: Int? = 0
          try {
              fd = bettBoxService?.start(currentOptions)
-@@ -726,6 +1100,55 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -726,6 +1101,55 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              android.util.Log.e("VpnPlugin", "First start attempt failed: ${e.message}")
          }
  
@@ -3571,7 +3572,7 @@ index 1c4f04b..518c1a1 100644
          if (fd == null || (currentOptions.enable && fd <= 0)) {
              if (retry) {
                  android.util.Log.w("VpnPlugin", "VPN establish failed, retrying...")
-@@ -744,7 +1167,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -744,7 +1168,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              if (notifyOnFailure) {
                  ServicePlugin.notifyVpnStartFailed()
              }
@@ -3580,7 +3581,7 @@ index 1c4f04b..518c1a1 100644
          }
  
          val canStart = GlobalState.runLock.withLock {
-@@ -753,25 +1176,39 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -753,25 +1177,39 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  false
              } else true
          }
@@ -3625,7 +3626,7 @@ index 1c4f04b..518c1a1 100644
          }
  
          // Сторож утечек — только в режиме VPN (когда tun реально поднят).
-@@ -783,6 +1220,24 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -783,6 +1221,24 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              leakWatchdog?.start()
          }
          onUpdateNetwork()
@@ -3650,7 +3651,7 @@ index 1c4f04b..518c1a1 100644
      }
  
      private fun protect(fd: Int): Boolean {
-@@ -833,19 +1288,26 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -833,19 +1289,26 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          val shouldForceStop: Boolean
          GlobalState.runLock.withLock {
              if (!force && GlobalState.currentRunState == RunState.STOP) return
@@ -3678,7 +3679,23 @@ index 1c4f04b..518c1a1 100644
          serviceRef?.stop()
  
          runCatching {
-@@ -876,22 +1338,31 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -860,8 +1323,13 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+ 
+         val context = BettboxApplication.getAppContext()
+         if (shouldForceStop) {
+-            context.stopService(Intent(context, BettboxVpnService::class.java))
+-            context.stopService(Intent(context, BettboxService::class.java))
++            // Прямой stopService() из бэкграунда на Android 12+ бросает
++            // SecurityException на живом foreground-сервисе (краш: ColdStart.fail
++            // и stopVpn зовут handleStop(force=true) без активити). Останавливаем
++            // без права бэкграунда: сервис жив — принимает интент-команду и
++            // останавливает себя; при любом другом сбое — лог без падения.
++            context.stopServiceCompat(BettboxVpnService::class.java)
++            context.stopServiceCompat(BettboxService::class.java)
+         }
+ 
+         runCatching {
+@@ -876,22 +1344,31 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              GlobalState.updateIsStopping(false)
              delay(200)
              withContext(Dispatchers.Main) {
@@ -3711,7 +3728,7 @@ index 1c4f04b..518c1a1 100644
          Core.suspended(true)
          (bettBoxService as? BettboxService)?.resetNotificationBuilder()
          (bettBoxService as? BettboxVpnService)?.resetNotificationBuilder()
-@@ -905,6 +1376,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -905,6 +1382,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
      }
  
      fun handleSmartResume(options: VpnOptions): Boolean {
@@ -3719,7 +3736,7 @@ index 1c4f04b..518c1a1 100644
          scope.launch {
              val startAllowed = GlobalState.runLock.withLock {
                  if (GlobalState.currentRunState == RunState.START) return@withLock false
-@@ -922,7 +1394,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -922,7 +1400,6 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              }
              if (!startAllowed) return@launch
  
@@ -3727,7 +3744,7 @@ index 1c4f04b..518c1a1 100644
              (bettBoxService as? BettboxService)?.resetNotificationBuilder()
              (bettBoxService as? BettboxVpnService)?.resetNotificationBuilder()
              performStartCore(options, retry = false, notifyOnFailure = false)
-@@ -934,6 +1405,10 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -934,6 +1411,10 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          return true
      }
  
@@ -3837,7 +3854,7 @@ index d32fca0c..5348b26c 100644
      }
  }
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/services/BaseServiceInterface.kt b/android/app/src/main/kotlin/com/appshub/bettbox/services/BaseServiceInterface.kt
-index 893fcd43..d68d83c4 100644
+index 893fcd43..799ea3e2 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/services/BaseServiceInterface.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/services/BaseServiceInterface.kt
 @@ -10,6 +10,8 @@ import android.app.Service
@@ -3849,7 +3866,52 @@ index 893fcd43..d68d83c4 100644
  import androidx.core.graphics.drawable.IconCompat
  import com.appshub.bettbox.GlobalState
  import com.appshub.bettbox.R
-@@ -94,18 +96,11 @@ suspend fun Service.createBettboxNotificationBuilder(
+@@ -20,9 +22,11 @@ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.async
+ import kotlinx.coroutines.withContext
+ import android.content.ComponentName
++import android.content.Context
+ import android.content.Intent
+ 
+ import android.graphics.BitmapFactory
++import android.util.Log
+ import com.appshub.bettbox.plugins.VpnPlugin
+ 
+ interface BaseServiceInterface {
+@@ -31,6 +35,32 @@ interface BaseServiceInterface {
+     suspend fun startForeground()
+ }
+ 
++/// Интент-команда «останови себя»: fallback для остановки запущенного
++/// foreground-сервиса из бэкграунда — прямой stopService() там на Android 12+
++/// запрещён (SecurityException, краш из ColdStart.fail / stopVpn). Уже
++/// запущенный сервис принимает интент через startService — ограничение
++/// бэкграунд-старта проверяется только при подъёме НОВОГО foreground-сервиса,
++/// а он уже запущен и сам снимает foreground + делает stopSelf().
++const val SERVICE_ACTION_STOP_SELF = "com.appshub.bettbox.action.STOP_SELF"
++
++/// Остановка сервиса без падения приложения: stopService(), а при отказе
++/// в праве останавливать foreground-сервис из бэкграунда — интент-команда
++/// запущенному сервису (см. SERVICE_ACTION_STOP_SELF).
++fun Context.stopServiceCompat(serviceClass: Class<*>) {
++    val intent = Intent(this, serviceClass)
++    try {
++        this.stopService(intent)
++    } catch (e: SecurityException) {
++        try {
++            this.startService(intent.setAction(SERVICE_ACTION_STOP_SELF))
++        } catch (fallback: Exception) {
++            Log.e("BaseServiceInterface", "stop-intent fallback failed (${serviceClass.simpleName}): ${fallback.message}")
++        }
++    } catch (e: Exception) {
++        Log.e("BaseServiceInterface", "stopService failed (${serviceClass.simpleName}): ${e.message}")
++    }
++}
++
+ fun buildNotificationActionPendingIntent(
+     service: Service,
+     action: String,
+@@ -94,18 +124,11 @@ suspend fun Service.createBettboxNotificationBuilder(
      isHighPriority: Boolean = GlobalState.isNotificationHighPriority
  ): NotificationCompat.Builder =
      withContext(Dispatchers.IO) {
@@ -3871,7 +3933,7 @@ index 893fcd43..d68d83c4 100644
              flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
          }
  
-@@ -118,17 +113,14 @@ suspend fun Service.createBettboxNotificationBuilder(
+@@ -118,17 +141,14 @@ suspend fun Service.createBettboxNotificationBuilder(
              PendingIntent.getActivity(this@createBettboxNotificationBuilder, 0, intent, flags)
          }
  
@@ -3894,7 +3956,7 @@ index 893fcd43..d68d83c4 100644
          val channelId = when {
              isSuspended -> GlobalState.NOTIFICATION_CHANNEL_SUSPENDED
              isHighPriority -> GlobalState.NOTIFICATION_CHANNEL_HIGH
-@@ -264,7 +256,7 @@ fun Service.startForeground(notification: Notification, useSpecialType: Boolean
+@@ -264,7 +284,7 @@ fun Service.startForeground(notification: Notification, useSpecialType: Boolean
      }
  
      runCatching {
@@ -3904,7 +3966,7 @@ index 893fcd43..d68d83c4 100644
          } else {
              startForeground(GlobalState.NOTIFICATION_ID, notification)
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxService.kt b/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxService.kt
-index 7a0c9d82..45f8e5ec 100644
+index 7a0c9d82..378a212b 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxService.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxService.kt
 @@ -2,17 +2,27 @@ package com.appshub.bettbox.services
@@ -3994,7 +4056,18 @@ index 7a0c9d82..45f8e5ec 100644
              onKill = { /* system will kill process; service has no extra state to save */ }
          )
      }
-@@ -46,6 +101,7 @@ class BettboxService : Service(), BaseServiceInterface {
+@@ -40,12 +95,18 @@ class BettboxService : Service(), BaseServiceInterface {
+     override suspend fun start(options: VpnOptions) = 0
+ 
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        if (intent?.action == SERVICE_ACTION_STOP_SELF) {
++            // Команда остановки из бэкграунда (см. stopServiceCompat).
++            stop()
++            return START_NOT_STICKY
++        }
+         handleNotificationControlAction(intent)
+         return START_STICKY
+     }
  
      override fun stop() {
          hasStartedForeground = false
@@ -4002,7 +4075,7 @@ index 7a0c9d82..45f8e5ec 100644
  
          runCatching {
              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-@@ -82,6 +138,14 @@ class BettboxService : Service(), BaseServiceInterface {
+@@ -82,6 +143,14 @@ class BettboxService : Service(), BaseServiceInterface {
          }
          val (title, content) = notificationTitleAndContent(isSuspended)
  
@@ -4017,7 +4090,7 @@ index 7a0c9d82..45f8e5ec 100644
          val builder = createBettboxNotificationBuilder(isSuspended, isHighPriority)
          val notification = builder
              .setContentTitle(title)
-@@ -97,10 +161,59 @@ class BettboxService : Service(), BaseServiceInterface {
+@@ -97,10 +166,59 @@ class BettboxService : Service(), BaseServiceInterface {
          }
      }
  
@@ -4078,7 +4151,7 @@ index 7a0c9d82..45f8e5ec 100644
          }
      }
  
-@@ -108,6 +221,10 @@ class BettboxService : Service(), BaseServiceInterface {
+@@ -108,6 +226,10 @@ class BettboxService : Service(), BaseServiceInterface {
  
      override fun onDestroy() {
          stop()
@@ -4090,6 +4163,7 @@ index 7a0c9d82..45f8e5ec 100644
          // Флаг страны ноды живёт только вместе с сервисом.
          NodeFlagNotification.cancel(this)
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpnService.kt b/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpnService.kt
+index 83e4dcca..e3959769 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpnService.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpnService.kt
 @@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
@@ -4234,7 +4308,7 @@ diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpn
          }
  
          val fd = runCatching { establish()?.detachFd() }.getOrElse { e ->
-@@ -164,14 +205,45 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -164,14 +205,52 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
              null
          }
          if (fd != null && fd > 0) {
@@ -4273,6 +4347,13 @@ diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpn
 +    }
 +
      override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        if (intent?.action == SERVICE_ACTION_STOP_SELF) {
++            // Команда остановки из бэкграунда (см. stopServiceCompat): сервис
++            // сам снимает foreground и умирает; ядро к этому моменту уже
++            // остановлено вызывающим (Core.stopTun до stopService).
++            stop()
++            return START_NOT_STICKY
++        }
          if (handleNotificationControlAction(intent)) return START_STICKY
 +        if (intent == null || intent.action == SERVICE_INTERFACE) {
 +            ColdStart.resume()
@@ -4280,7 +4361,7 @@ diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpn
          if (intent?.action == "UPDATE_NOTIFICATION_SPEED") {
              val profileName = intent.getStringExtra("profileName") ?: ""
              val speedInfo = intent.getStringExtra("speedInfo") ?: ""
-@@ -181,19 +253,21 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -181,19 +260,21 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
                      updateNotificationSpeed(profileName, speedInfo)
                  }
              }
@@ -4311,7 +4392,7 @@ diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpn
          if (isStopped) return
          isStopped = true
          hasStartedForeground = false
-@@ -308,7 +382,9 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -308,7 +389,9 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
      override fun onTrimMemory(level: Int) {
          super.onTrimMemory(level)
          if (level == 10 || level == 15 || level >= 40) {
@@ -4322,7 +4403,7 @@ diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpn
          }
      }
  
-@@ -320,7 +396,7 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -320,7 +403,7 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
          override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean =
              runCatching {
                  super.onTransact(code, data, reply, flags).also { success ->
@@ -4331,7 +4412,7 @@ diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/services/BettboxVpn
                  }
              }.getOrElse { Log.e(TAG, "onTransact failed: ${it.message}"); false }
      }
-@@ -340,8 +416,10 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
+@@ -340,8 +423,10 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
      override fun onRevoke() {
          // VPN отозван системой — защищённый фетч больше невозможен.
          current = null
@@ -405155,7 +405236,7 @@ diff --git a/pubspec.yaml b/pubspec.yaml
  description: A multi-platform proxy client based on Mihomo, simple and easy to use, open-source and ad-free.
  publish_to: 'none'
 -version: 1.19.4+2026100101
-+version: 1.20.6+2026122601
++version: 1.20.6+2026122602
  environment:
 -  sdk: '>=3.9.0 <4.0.0'
 +  sdk: '>=3.13.0 <4.0.0'
@@ -427171,7 +427252,7 @@ diff --git a/patches/subscription-union.patch b/patches/subscription-union.patch
  +++ b/lib/main.dart
  @@ -1,3 +1,4 @@
 -+// bettboxr: контент union v6.4 вошёл в sync v64; дельта-патч совместимости
-++// bettboxr: контент union v6.5 вошёл в sync v66; дельта-патч совместимости
+++// bettboxr: контент union v6.5 вошёл в sync v67; дельта-патч совместимости
   import 'dart:async';
   import 'dart:ffi';
   import 'dart:io';
