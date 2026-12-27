@@ -193389,7 +193389,6 @@ index 2748183f..dea5b500 100644
 \ No newline at end of file
 +final window = system.isDesktop ? Window() : null;
 diff --git a/lib/controller.dart b/lib/controller.dart
-index 8f8d37f3..4268decc 100644
 --- a/lib/controller.dart
 +++ b/lib/controller.dart
 @@ -2,6 +2,7 @@ import 'dart:async';
@@ -193892,7 +193891,7 @@ index 8f8d37f3..4268decc 100644
      if (globalState.config.currentProfileId == id) {
        final profiles = globalState.config.profiles;
        final currentProfileId = _ref.read(currentProfileIdProvider.notifier);
-@@ -553,23 +698,265 @@ class AppController {
+@@ -553,23 +698,276 @@ class AppController {
          currentProfileId.value = updateId;
        } else {
          currentProfileId.value = null;
@@ -194027,11 +194026,10 @@ index 8f8d37f3..4268decc 100644
 +      // gzip-тело (магия 1F 8B — клиент не распаковал Content-Encoding)
 +      // распаковываем, остальное декодируем с allowMalformed
 +      // (невалидные байты → U+FFFD, терпимый парсер мусор отбрасывает).
-+      // providerCacheBody строгий (v6.2): тело, которое не распознало
-+      // приложение, ядру не передаётся — наверх уходит честная ошибка
-+      // с началом тела вместо криптичного
-+      // «yaml: control characters are not allowed, convert v2ray
-+      // subscribe error: format invalid» из ядра.
++      // providerCacheBody (v70) больше не отказывает: нераспознанное
++      // телом приложения уходит ядру как есть — конвертер ядра
++      // (v2ray/base64) разбирает больше форматов, строгий отказ v6.2
++      // лишал обновления валидные для ядра подписки.
 +      List<int> raw = await File(source.path).readAsBytes();
 +      if (raw.length >= 2 && raw[0] == 0x1f && raw[1] == 0x8b) {
 +        try {
@@ -194069,7 +194067,19 @@ index 8f8d37f3..4268decc 100644
 +        // [_fetchExpandedProviderBody]), ядру передаётся готовый
 +        // content — прямой запрос ядра к заблокированным хостам
 +        // давал «Get "…": EOF» и терял обновление подписки.
-+        final body = content ?? await _fetchExpandedProviderBody(profile, name);
++        // v70: не удалось скачать/распознать телом приложения —
++        // обновление уходит ядру без content, как в апстриме: ядро
++        // скачает провайдер само и разберёт тело своим конвертером.
++        String? body;
++        try {
++          body = content ?? await _fetchExpandedProviderBody(profile, name);
++        } catch (e) {
++          commonPrint.warn(
++            'Provider[$name]: приложение не смогло скачать тело ($e) — '
++            'обновление уходит ядру, как в апстриме',
++            module: 'Profile',
++          );
++        }
 +        if (await clashCore.updateExpandedProvider(
 +          profile,
 +          name,
@@ -194166,7 +194176,7 @@ index 8f8d37f3..4268decc 100644
      if (_updatingProfileIds.contains(profile.id)) {
        _ref
            .read(profilesProvider.notifier)
-@@ -578,13 +965,21 @@ class AppController {
+@@ -578,13 +976,21 @@ class AppController {
      }
      _updatingProfileIds.add(profile.id);
      try {
@@ -194190,7 +194200,7 @@ index 8f8d37f3..4268decc 100644
      } finally {
        _updatingProfileIds.remove(profile.id);
      }
-@@ -605,8 +1000,371 @@ class AppController {
+@@ -605,8 +1011,371 @@ class AppController {
      _ref.read(profilesProvider.notifier).value = profiles;
    }
  
@@ -194563,7 +194573,7 @@ index 8f8d37f3..4268decc 100644
    }
  
    void updateOrAddHotKeyAction(HotKeyAction hotKeyAction) {
-@@ -638,6 +1396,7 @@ class AppController {
+@@ -638,6 +1407,7 @@ class AppController {
    }
  
    dynamic addSortNum() {
@@ -194571,7 +194581,7 @@ index 8f8d37f3..4268decc 100644
      return _ref.read(sortNumProvider.notifier).add();
    }
  
-@@ -649,7 +1408,11 @@ class AppController {
+@@ -649,7 +1419,11 @@ class AppController {
    }
  
    ProxyCardState getProxyCardState(String proxyName) {
@@ -194584,7 +194594,7 @@ index 8f8d37f3..4268decc 100644
    }
  
    String? getSelectedProxyName(String groupName) {
-@@ -699,6 +1462,14 @@ class AppController {
+@@ -699,6 +1473,14 @@ class AppController {
        updateParams.copyWith.tun(enable: realTunEnable),
      );
      if (message.isNotEmpty) throw message;
@@ -194599,7 +194609,7 @@ index 8f8d37f3..4268decc 100644
  
      if (system.isDesktop) {
        final prefs = await preferences.sharedPreferencesCompleter.future;
-@@ -709,7 +1480,8 @@ class AppController {
+@@ -709,7 +1491,8 @@ class AppController {
  
    Future<Result<bool>> _requestAdmin(bool enableTun) async {
      final realTunEnable = _ref.read(realTunEnableProvider);
@@ -194609,7 +194619,7 @@ index 8f8d37f3..4268decc 100644
        final code = await system.authorizeCore();
        switch (code) {
          case AuthorizeCode.success:
-@@ -719,7 +1491,9 @@ class AppController {
+@@ -719,7 +1502,9 @@ class AppController {
            break;
          case AuthorizeCode.error:
            globalState.showNotifier(
@@ -194620,7 +194630,7 @@ index 8f8d37f3..4268decc 100644
            );
            enableTun = false;
            break;
-@@ -742,18 +1516,11 @@ class AppController {
+@@ -742,18 +1527,11 @@ class AppController {
  
    Future<void> _applyProfile() async {
      _invalidateCoreReads();
@@ -194642,7 +194652,7 @@ index 8f8d37f3..4268decc 100644
      scheduleIdleGc();
    }
  
-@@ -774,34 +1541,44 @@ class AppController {
+@@ -774,34 +1552,44 @@ class AppController {
      });
    }
  
@@ -194700,7 +194710,7 @@ index 8f8d37f3..4268decc 100644
        }
        _ref.read(logsProvider.notifier).value = FixedList(maxLogLength);
        _ref.read(requestsProvider.notifier).value = FixedList(maxLength);
-@@ -812,18 +1589,19 @@ class AppController {
+@@ -812,18 +1600,19 @@ class AppController {
  
    void _reportCoreRestartFailure(Object error) {
      final message = error.formatError;
@@ -194725,7 +194735,7 @@ index 8f8d37f3..4268decc 100644
      if (profile.isUpdating) return false;
      final lastUpdate = profile.lastUpdateDate;
      if (lastUpdate == null) return true;
-@@ -836,9 +1614,9 @@ class AppController {
+@@ -836,9 +1625,9 @@ class AppController {
      for (final profile in _ref.read(profilesProvider)) {
        if (!_isProfileUpdateNeeded(profile)) continue;
        try {
@@ -194737,7 +194747,7 @@ index 8f8d37f3..4268decc 100644
            '[AutoUpdate] Failed to update ${profile.label ?? profile.id}: ${e.formatErrorLog}',
          );
        }
-@@ -855,10 +1633,10 @@ class AppController {
+@@ -855,10 +1644,10 @@ class AppController {
        var updated = false;
        for (final profile in profilesToUpdate) {
          try {
@@ -194750,7 +194760,7 @@ index 8f8d37f3..4268decc 100644
              '[MissedUpdate] Failed to update ${profile.label ?? profile.id}: ${e.formatErrorLog}',
            );
          }
-@@ -876,18 +1654,16 @@ class AppController {
+@@ -876,18 +1665,16 @@ class AppController {
  
    Future<void> _syncExternalProviders() async {
      try {
@@ -194774,7 +194784,7 @@ index 8f8d37f3..4268decc 100644
    }
  
    static const List<Duration> _kGroupRetryDelays = [
-@@ -897,16 +1673,12 @@ class AppController {
+@@ -897,16 +1684,12 @@ class AppController {
      Duration(milliseconds: 400),
    ];
  
@@ -194793,7 +194803,7 @@ index 8f8d37f3..4268decc 100644
        if (groups.isNotEmpty) return groups;
      }
      return [];
-@@ -923,7 +1695,7 @@ class AppController {
+@@ -923,7 +1706,7 @@ class AppController {
          ? const Duration(seconds: 2)
          : const Duration(seconds: 3);
      if (currentGroups.isNotEmpty) {
@@ -194802,7 +194812,7 @@ index 8f8d37f3..4268decc 100644
        return;
      }
  
-@@ -941,11 +1713,9 @@ class AppController {
+@@ -941,11 +1724,9 @@ class AppController {
      });
    }
  
@@ -194816,7 +194826,7 @@ index 8f8d37f3..4268decc 100644
        return;
      }
      _isUpdatingGroups = true;
-@@ -954,7 +1724,7 @@ class AppController {
+@@ -954,7 +1735,7 @@ class AppController {
      try {
        final currentGroups = _ref.read(groupsProvider);
  
@@ -194825,7 +194835,7 @@ index 8f8d37f3..4268decc 100644
  
        if (newGroups.isEmpty) {
          _handleUpdateGroupsError(
-@@ -980,7 +1750,7 @@ class AppController {
+@@ -980,7 +1761,7 @@ class AppController {
            }
          }
        } catch (e) {
@@ -194834,7 +194844,7 @@ index 8f8d37f3..4268decc 100644
        }
  
        final currentProfile = _ref.read(currentProfileProvider);
-@@ -1027,25 +1797,15 @@ class AppController {
+@@ -1027,25 +1808,15 @@ class AppController {
          }
        }
  
@@ -194868,7 +194878,7 @@ index 8f8d37f3..4268decc 100644
        _updateGroupsRetryCount = 0;
        _updateGroupsRetryTimer?.cancel();
        _updateGroupsRetryTimer = null;
-@@ -1057,25 +1817,54 @@ class AppController {
+@@ -1057,25 +1828,54 @@ class AppController {
      }
    }
  
@@ -194929,7 +194939,7 @@ index 8f8d37f3..4268decc 100644
    Future<void> changeProxy({
      required String groupName,
      required String proxyName,
-@@ -1083,8 +1872,8 @@ class AppController {
+@@ -1083,8 +1883,8 @@ class AppController {
      await clashCore.changeProxy(
        ChangeProxyParams(groupName: groupName, proxyName: proxyName),
      );
@@ -194940,7 +194950,7 @@ index 8f8d37f3..4268decc 100644
      }
      addCheckIp();
    }
-@@ -1115,12 +1904,13 @@ class AppController {
+@@ -1115,12 +1915,13 @@ class AppController {
          '${AppIdentity.mainExecutableName}.exe',
          enable,
        );
@@ -194955,7 +194965,7 @@ index 8f8d37f3..4268decc 100644
        rethrow;
      }
    }
-@@ -1135,11 +1925,30 @@ class AppController {
+@@ -1135,11 +1936,30 @@ class AppController {
      globalState.isExiting = true;
  
      try {
@@ -194987,7 +194997,7 @@ index 8f8d37f3..4268decc 100644
          }
        }
        stopWakelockAutoRecovery();
-@@ -1157,24 +1966,23 @@ class AppController {
+@@ -1157,24 +1977,23 @@ class AppController {
          await clashService!.destroy();
        }
      } catch (e) {
@@ -195020,7 +195030,7 @@ index 8f8d37f3..4268decc 100644
      commonPrint.log('clear preferences');
      globalState.config = Config(
        themeProps: defaultThemeProps,
-@@ -1182,76 +1990,12 @@ class AppController {
+@@ -1182,76 +2001,12 @@ class AppController {
      );
    }
  
@@ -195034,8 +195044,7 @@ index 8f8d37f3..4268decc 100644
 -        (now - lastCheckTime) > const Duration(days: 28).inMilliseconds;
 -
 -    if (!isAutoCheck && !forceCheck) return;
-+  static const _managedScriptBackupKey = 'managedScript';
- 
+-
 -    final res = await request.checkForUpdate();
 -    if (res != null) {
 -      checkUpdateResultHandle(data: res);
@@ -195086,7 +195095,8 @@ index 8f8d37f3..4268decc 100644
 -        downloadUrl =
 -            'https://github.com/$repository/releases/download/$tagName/Bettbox-$versionWithoutV-$finalSuffix';
 -      }
--
++  static const _managedScriptBackupKey = 'managedScript';
+ 
 -      globalState.openUrl(downloadUrl);
 -    } else if (handleError) {
 -      globalState.showMessage(
@@ -195102,7 +195112,7 @@ index 8f8d37f3..4268decc 100644
    }
  
    Future<void> _handlePreference() async {
-@@ -1275,13 +2019,11 @@ class AppController {
+@@ -1275,13 +2030,11 @@ class AppController {
      await handleExit();
    }
  
@@ -195117,7 +195127,7 @@ index 8f8d37f3..4268decc 100644
            return;
          }
          final isInit = await clashCore.isInit;
-@@ -1329,6 +2071,18 @@ class AppController {
+@@ -1329,6 +2082,18 @@ class AppController {
      _wakelockSyncTimer = null;
    }
  
@@ -195136,7 +195146,7 @@ index 8f8d37f3..4268decc 100644
    Future<void> syncWakelockIfNeeded() async {
      final userEnabled = _ref.read(wakelockStateProvider);
      if (!userEnabled) {
-@@ -1342,28 +2096,6 @@ class AppController {
+@@ -1342,28 +2107,6 @@ class AppController {
      await WakelockPlus.enable();
    }
  
@@ -195165,7 +195175,7 @@ index 8f8d37f3..4268decc 100644
    Future<void> init() async {
      FlutterError.onError = (details) {
        if (kDebugMode) {
-@@ -1371,6 +2103,10 @@ class AppController {
+@@ -1371,6 +2114,10 @@ class AppController {
        }
      };
  
@@ -195176,7 +195186,7 @@ index 8f8d37f3..4268decc 100644
      vpn_service.service?.addNativeEventCallback((method, arguments) async {
        if (method == 'vpnStartFailed') {
          globalState.showNotifier('Failed, Please try again later');
-@@ -1379,23 +2115,28 @@ class AppController {
+@@ -1379,23 +2126,28 @@ class AppController {
          final state = arguments as String?;
          if (state == 'STOP' && globalState.isStart) {
            await updateStatus(false);
@@ -195208,7 +195218,7 @@ index 8f8d37f3..4268decc 100644
      }
  
      await updateTray(true);
-@@ -1404,50 +2145,91 @@ class AppController {
+@@ -1404,50 +2156,91 @@ class AppController {
      try {
        await _initStatus();
      } catch (e) {
@@ -195314,7 +195324,7 @@ index 8f8d37f3..4268decc 100644
      if (system.isAndroid) {
        await globalState.updateStartTime();
        if (globalState.isStart && _ref.read(runTimeProvider) == null) {
-@@ -1460,37 +2242,89 @@ class AppController {
+@@ -1460,37 +2253,89 @@ class AppController {
      final needRecovery = await _detectAbnormalExit();
  
      if (needRecovery) {
@@ -195419,7 +195429,7 @@ index 8f8d37f3..4268decc 100644
    Future<void> syncDesktopRuntimeState({
      bool preferCurrentState = false,
    }) async {
-@@ -1540,20 +2374,53 @@ class AppController {
+@@ -1540,20 +2385,53 @@ class AppController {
    void toPage(PageLabel pageLabel) {
      final context = globalState.navigatorKey.currentState?.context;
      if (context != null && context.mounted) {
@@ -195477,7 +195487,7 @@ index 8f8d37f3..4268decc 100644
        final res = await globalState.showMessage(
          title: appLocalizations.add,
          message: TextSpan(
-@@ -1575,49 +2442,80 @@ class AppController {
+@@ -1575,49 +2453,80 @@ class AppController {
        if (res != true) {
          return;
        }
@@ -195585,7 +195595,7 @@ index 8f8d37f3..4268decc 100644
    }
  
    Future<void> addProfileFormURL(String url, {String? ageSecretKey}) async {
-@@ -1657,26 +2555,15 @@ class AppController {
+@@ -1657,26 +2566,15 @@ class AppController {
      }
      if (!context.mounted) return;
  
@@ -195617,7 +195627,7 @@ index 8f8d37f3..4268decc 100644
            await addProfile(profile);
            successCount++;
          } on Object catch (e) {
-@@ -1703,39 +2590,20 @@ class AppController {
+@@ -1703,39 +2601,20 @@ class AppController {
    Future<void> addProfileFormQrCode() async {
      final url = await safeRun(picker.pickerConfigQRCode);
      if (url == null) return;
@@ -195661,7 +195671,7 @@ index 8f8d37f3..4268decc 100644
    }
  
    /// Ручной порядок: ноды из сохранённого списка идут в заданном порядке,
-@@ -1774,15 +2642,25 @@ class AppController {
+@@ -1774,15 +2653,25 @@ class AppController {
      String? testUrl,
      String? groupName,
    }) {
@@ -195696,7 +195706,7 @@ index 8f8d37f3..4268decc 100644
    }
  
    /// Сохраняет ручной порядок нод группы (список имён в новом порядке).
-@@ -1810,12 +2688,25 @@ class AppController {
+@@ -1810,12 +2699,25 @@ class AppController {
    Future<void> clearEffect(String profileId) async {
      final profilePath = await appPath.getProfilePath(profileId);
      final providersDirPath = await appPath.getProvidersDirPath(profileId);
@@ -195722,7 +195732,7 @@ index 8f8d37f3..4268decc 100644
        final providersFileDir = Directory(providersDirPath);
        final providersFileIsExists = await providersFileDir.exists();
        if (providersFileIsExists) {
-@@ -1835,6 +2726,33 @@ class AppController {
+@@ -1835,6 +2737,33 @@ class AppController {
      }
    }
  
@@ -195756,7 +195766,7 @@ index 8f8d37f3..4268decc 100644
    void updateSystemProxy() {
      _ref
          .read(networkSettingProvider.notifier)
-@@ -1904,9 +2822,9 @@ class AppController {
+@@ -1904,9 +2833,9 @@ class AppController {
    Future<void> updateVisible() async {
      final visible = await window?.isVisible;
      if (visible != null && !visible) {
@@ -195768,7 +195778,7 @@ index 8f8d37f3..4268decc 100644
      }
    }
  
-@@ -1923,33 +2841,229 @@ class AppController {
+@@ -1923,33 +2852,229 @@ class AppController {
    }
  
    Future<void> handleAddOrUpdate(WidgetRef ref, [Rule? rule]) async {
@@ -196011,7 +196021,7 @@ index 8f8d37f3..4268decc 100644
      // Отчёт подмены (файл): в основной журнал попадают только последние
      // 256 записей — потоки debug-лога ядра вытесняют строки [APP],
      // и причины отказов панели теряются из выгрузки. Отчёт досыпается
-@@ -1971,10 +3085,17 @@ class AppController {
+@@ -1971,10 +3096,17 @@ class AppController {
          null;
    }
  
@@ -196031,7 +196041,7 @@ index 8f8d37f3..4268decc 100644
      if (configJson['dav'] is Map) {
        final davMap = Map<String, dynamic>.from(configJson['dav'] as Map);
        if (davMap['user'] is String) {
-@@ -1985,6 +3106,18 @@ class AppController {
+@@ -1985,6 +3117,18 @@ class AppController {
        }
        configJson['dav'] = davMap;
      }
@@ -196050,7 +196060,7 @@ index 8f8d37f3..4268decc 100644
  
      // Get valid profile IDs
      final validProfileIds = globalState.config.profiles
-@@ -2003,7 +3136,9 @@ class AppController {
+@@ -2003,7 +3147,9 @@ class AppController {
          tempDir.path,
          'bettbox_backup_${DateTime.now().millisecondsSinceEpoch}.zip',
        );
@@ -196061,7 +196071,7 @@ index 8f8d37f3..4268decc 100644
        encoder.create(tempZipPath);
  
        // Add marker file
-@@ -2084,7 +3219,7 @@ class AppController {
+@@ -2084,7 +3230,7 @@ class AppController {
          }
        }
  
@@ -196070,7 +196080,7 @@ index 8f8d37f3..4268decc 100644
  
        // Read the zip file and return bytes
        final zipFile = File(tempZipPath);
-@@ -2094,12 +3229,109 @@ class AppController {
+@@ -2094,12 +3240,109 @@ class AppController {
      });
    }
  
@@ -196181,7 +196191,7 @@ index 8f8d37f3..4268decc 100644
      await tray.update(
        trayState: trayState,
        focus: focus,
-@@ -2108,58 +3340,122 @@ class AppController {
+@@ -2108,58 +3351,122 @@ class AppController {
      );
    }
  
@@ -196327,7 +196337,7 @@ index 8f8d37f3..4268decc 100644
        }),
        recoveryOption,
      );
-@@ -2203,7 +3499,7 @@ class AppController {
+@@ -2203,7 +3510,7 @@ class AppController {
                item.name.endsWith('.json') && item.name != '.bettbox_marker',
          )
          .toList();
@@ -196336,7 +196346,7 @@ index 8f8d37f3..4268decc 100644
        (item) => !item.name.endsWith('.json') && item.name != '.bettbox_marker',
      );
  
-@@ -2219,9 +3515,9 @@ class AppController {
+@@ -2219,9 +3526,9 @@ class AppController {
      if (configContent.isEmpty) {
        throw 'Config file is empty or corrupted';
      }
@@ -196349,7 +196359,7 @@ index 8f8d37f3..4268decc 100644
      if (tempConfig.dav != null) {
        tempConfig = tempConfig.copyWith(
          dav: tempConfig.dav!.copyWith(
-@@ -2234,16 +3530,97 @@ class AppController {
+@@ -2234,16 +3541,97 @@ class AppController {
      final recoveryStrategy = _ref.read(
        appSettingProvider.select((state) => state.recoveryStrategy),
      );
@@ -196449,7 +196459,7 @@ index 8f8d37f3..4268decc 100644
      }
    }
  
-@@ -2256,12 +3633,12 @@ class AppController {
+@@ -2256,12 +3644,12 @@ class AppController {
            try {
              await entity.delete(recursive: true);
            } catch (e) {
@@ -196464,7 +196474,7 @@ index 8f8d37f3..4268decc 100644
      }
    }
  
-@@ -2295,7 +3672,7 @@ class AppController {
+@@ -2295,7 +3683,7 @@ class AppController {
        throw 'Config file is empty or corrupted';
      }
      final backupConfig = Config.compatibleFromJson(
@@ -196473,7 +196483,7 @@ index 8f8d37f3..4268decc 100644
      );
  
      final recoveryStrategy = _ref.read(
-@@ -2305,8 +3682,6 @@ class AppController {
+@@ -2305,8 +3693,6 @@ class AppController {
        await _cleanProfilesDirForOverride();
      }
  
@@ -196482,7 +196492,7 @@ index 8f8d37f3..4268decc 100644
      List<Profile> profiles = [];
  
      if (backupConfig.profiles.isNotEmpty) {
-@@ -2330,6 +3705,17 @@ class AppController {
+@@ -2330,6 +3716,17 @@ class AppController {
        }
      }
  
@@ -196500,7 +196510,7 @@ index 8f8d37f3..4268decc 100644
      Config limitedConfig = globalState.config.copyWith(profiles: profiles);
  
      if (system.isAndroid) {
-@@ -2340,7 +3726,9 @@ class AppController {
+@@ -2340,7 +3737,9 @@ class AppController {
          accessControl = vpnProps.accessControl;
        } catch (_) {
          try {
@@ -196511,7 +196521,7 @@ index 8f8d37f3..4268decc 100644
            final vpnPropsJson = configJson['vpnProps'];
            if (vpnPropsJson != null && vpnPropsJson is Map) {
              final accessControlPropsJson = vpnPropsJson['accessControlProps'];
-@@ -2363,9 +3751,7 @@ class AppController {
+@@ -2363,9 +3762,7 @@ class AppController {
  
      _recoveryLimited(limitedConfig, recoveryOption);
      await savePreferences();
@@ -196522,7 +196532,7 @@ index 8f8d37f3..4268decc 100644
  
      _showRecoveryResultMessage(profiles);
    }
-@@ -2401,7 +3787,7 @@ class AppController {
+@@ -2401,7 +3798,7 @@ class AppController {
          }
        }
      } catch (e) {
@@ -196531,7 +196541,7 @@ index 8f8d37f3..4268decc 100644
      }
      return null;
    }
-@@ -2498,8 +3884,11 @@ class AppController {
+@@ -2498,8 +3895,11 @@ class AppController {
  
        // 2. App settings
        final backupAppSetting = config.appSetting;
@@ -196543,7 +196553,7 @@ index 8f8d37f3..4268decc 100644
          mobileDashboardWidgets: backupAppSetting.mobileDashboardWidgets,
          desktopDashboardWidgets: backupAppSetting.desktopDashboardWidgets,
          dashboardWidgets: system.isAndroid
-@@ -2512,10 +3901,15 @@ class AppController {
+@@ -2512,10 +3912,15 @@ class AppController {
            config.currentProfileId;
  
        // 4. Restore WebDAV settings
@@ -196561,7 +196571,7 @@ index 8f8d37f3..4268decc 100644
  
        // 6. Restore window settings (desktop only)
        if (system.isDesktop) {
-@@ -2549,18 +3943,46 @@ class AppController {
+@@ -2549,18 +3954,46 @@ class AppController {
        _ref.read(proxiesStyleSettingProvider.notifier).value =
            config.proxiesStyle;
  
@@ -196614,7 +196624,7 @@ index 8f8d37f3..4268decc 100644
      // Ensure current profile exists
      _ensureCurrentProfile(profiles);
    }
-@@ -2578,7 +4000,7 @@ class AppController {
+@@ -2578,7 +4011,7 @@ class AppController {
        final res = await futureFunction();
        return res;
      } on Object catch (e) {
@@ -276473,7 +276483,6 @@ index 00000000..ee13bb85
 +      (rule: rule, target: target),
 +];
 diff --git a/lib/models/profile.dart b/lib/models/profile.dart
-index 8310ce11..3e763ec5 100644
 --- a/lib/models/profile.dart
 +++ b/lib/models/profile.dart
 @@ -6,8 +6,11 @@ import 'dart:typed_data';
@@ -276982,7 +276991,7 @@ index 8310ce11..3e763ec5 100644
 +            '(X-Hwid-Not-Supported) — отключите подмену X-Hwid или смените '
 +            'пресет клиента',
 +          );
-+        }
+         }
 +        final maxDevices = h?['x-hwid-max-devices-reached']?.firstOrNull;
 +        if (maxDevices != null) {
 +          throw Exception(
@@ -276991,7 +277000,7 @@ index 8310ce11..3e763ec5 100644
 +            'или впишите в подмене тот же X-Hwid, что у уже работающего '
 +            'клиента (например neko+)',
 +          );
-         }
++        }
 +        final statusCode = e.response?.statusCode ?? 0;
 +        if (statusCode >= 400) {
 +          await _reportSubResponse(
@@ -277039,7 +277048,15 @@ index 8310ce11..3e763ec5 100644
 -        final decrypted = await clashCore.decryptAgeConfig(content, key);
 -        if (decrypted.isNotEmpty) {
 -          content = decrypted;
--        }
++        asText = utf8.decode(bytes);
++      } on FormatException catch (_) {}
++      if (asText != null) {
++        final converted = await _convertSubBodyIfNeeded(this, asText);
++        final normalized = utils.normalizeMipsStackConfig(converted);
++        if (normalized != asText) {
++          await file.writeAsString(normalized);
++          return;
+         }
 -      } catch (_) {}
 -    }
 -    content = await _convertSubBodyIfNeeded(this, content);
@@ -277058,15 +277075,7 @@ index 8310ce11..3e763ec5 100644
 -          content = patched;
 -        } else {
 -          throw message;
-+        asText = utf8.decode(bytes);
-+      } on FormatException catch (_) {}
-+      if (asText != null) {
-+        final converted = await _convertSubBodyIfNeeded(this, asText);
-+        final normalized = utils.normalizeMipsStackConfig(converted);
-+        if (normalized != asText) {
-+          await file.writeAsString(normalized);
-+          return;
-         }
+-        }
 -      } else {
 -        throw message;
        }
@@ -277173,7 +277182,7 @@ index 8310ce11..3e763ec5 100644
        return _buildSubProviderWrapper(profile);
      }
    } catch (_) {}
-@@ -551,9 +762,136 @@ Future<String> _convertSubBodyIfNeeded(Profile profile, String content) async {
+@@ -551,9 +762,137 @@ Future<String> _convertSubBodyIfNeeded(Profile profile, String content) async {
    if (!isLinkList && !_base64BodyHasShareLinks(trimmed)) {
      return content;
    }
@@ -277191,12 +277200,11 @@ index 8310ce11..3e763ec5 100644
 +/// parseSubscriptionBody терпим к мусорным строкам (бросовые отбрасываются
 +/// с журналом), дубликаты имён получают суффиксы. Clash-yaml и JSON
 +/// проходят как есть.
-+/// v6.2 — строгий режим: тело, которое приложение не распознало, ядру
-+/// НЕ передаётся. Парсер ядра слабее приложения: на сыром мусоре
-+/// (перехваченная страница, битый туннель с control-байтами) ядро падало
-+/// криптично — «yaml: control characters are not allowed, convert v2ray
-+/// subscribe error: format invalid». Теперь наверх уходит честная ошибка
-+/// с началом тела.
++/// v70 — passthrough: нераспознанное приложением тело уходит ядру как
++/// есть — ровно как в апстриме: конвертер ядра (v2ray/base64/share-ссылки)
++/// понимает больше форматов, чем наш Dart-парсер, и строгий отказ v6.2
++/// лишал обновления валидные для ядра подписки (у таких пользователей
++/// апстрим 1.20.6 работает, мод — нет). Чистка control-байтов сохранена.
 +String providerCacheBody(String body) {
 +  // Control-байты в yaml запрещены («control characters are not
 +  // allowed»): перехватчики и битые туннели втыкают их в мусорные
@@ -277218,11 +277226,13 @@ index 8310ce11..3e763ec5 100644
 +    return buffer.toString();
 +  } on Object {
 +    final preview = _cacheBodyPreview(body);
-+    throw Exception(
-+      'тело подписки не распознано (мусор вместо списка узлов?)'
-+      '${preview.isEmpty ? '' : ': "$preview"'}',
++    commonPrint.warn(
++      'Тело подписки не распознано приложением'
++      '${preview.isEmpty ? '' : ': "$preview"'} — передаю ядру как есть',
++      module: 'Profile',
 +    );
 +  }
++  return body;
 +}
 +
 +/// Начало тела для сообщений об ошибках: одна строка, не длиннее ~120.
@@ -277241,9 +277251,9 @@ index 8310ce11..3e763ec5 100644
 +/// из приложения передаёт тело ядру готовым content. Ошибки глушатся:
 +/// прогрев — оптимизация, минимум — прежнее поведение.
 +/// Тело пишется после providerCacheBody(): файл кэша обязателен к
-+/// парсингу ядром (см. выше). v6.2: нераспознанное тело прогрев
-+/// пропускает (providerCacheBody бросает) — мусор в кэш ядра не пишем,
-+/// ядро остаётся с прежним содержимым кэша.
++/// парсингу ядром (см. выше). v70: providerCacheBody больше не бросает —
++/// тело пишется как есть (passthrough ядру, как в апстриме), ядро
++/// пробует свой конвертер.
 +Future<void> seedSubProviderCache(
 +  Profile profile,
 +  String url,
@@ -277310,7 +277320,7 @@ index 8310ce11..3e763ec5 100644
  /// Минимальный рабочий конфиг: provider с исходным URL + заголовки
  /// подмены профиля + одна select-группа + MATCH-правило. Секции
  /// tun/dns ядро и приложение дополняют при запуске, как и для любого
-@@ -598,3 +936,296 @@ Future<String> _buildSubProviderWrapper(Profile profile) async {
+@@ -598,3 +937,296 @@ Future<String> _buildSubProviderWrapper(Profile profile) async {
      ..writeln('  - MATCH,PROXY');
    return b.toString();
  }
@@ -405034,7 +405044,7 @@ diff --git a/pubspec.yaml b/pubspec.yaml
  description: A multi-platform proxy client based on Mihomo, simple and easy to use, open-source and ad-free.
  publish_to: 'none'
 -version: 1.19.4+2026100101
-+version: 1.20.6+2026122604
++version: 1.20.6+2026122605
  environment:
 -  sdk: '>=3.9.0 <4.0.0'
 +  sdk: '>=3.13.0 <4.0.0'
@@ -427050,7 +427060,7 @@ diff --git a/patches/subscription-union.patch b/patches/subscription-union.patch
  +++ b/lib/main.dart
  @@ -1,3 +1,4 @@
 -+// bettboxr: контент union v6.4 вошёл в sync v64; дельта-патч совместимости
-++// bettboxr: контент union v6.5 вошёл в sync v69; дельта-патч совместимости
+++// bettboxr: контент union v6.5 вошёл в sync v70; дельта-патч совместимости
   import 'dart:async';
   import 'dart:ffi';
   import 'dart:io';
