@@ -2259,7 +2259,6 @@ diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/AppPlugin.k
  
      private fun getSelfLastUpdateTime(): Long {
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt
-index f1ab5fb2..e98f25fa 100644
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/ServicePlugin.kt
 @@ -3,6 +3,7 @@ package com.appshub.bettbox.plugins
@@ -2270,7 +2269,7 @@ index f1ab5fb2..e98f25fa 100644
  import com.appshub.bettbox.GlobalState
  import com.appshub.bettbox.RunState
  import com.appshub.bettbox.models.VpnOptions
-@@ -22,18 +23,28 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -22,18 +23,30 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          private val gson = Gson()
          private const val TAG = "ServicePlugin"
  
@@ -2285,6 +2284,7 @@ index f1ab5fb2..e98f25fa 100644
              }
          }
  
+-        fun notifyNetworkChanged() = notify("networkChanged")
 +        fun appWarn(tag: String, message: String) {
 +            Log.w(tag, message)
 +            notify("log", mapOf("level" to "warn", "message" to message))
@@ -2295,14 +2295,15 @@ index f1ab5fb2..e98f25fa 100644
 +            notify("log", mapOf("level" to "error", "message" to message))
 +        }
 +
-         fun notifyNetworkChanged() = notify("networkChanged")
--        fun notifyQuickResponse() = notify("quickResponse")
+         fun notifyQuickResponse() = notify("quickResponse")
++
++        fun notifyNetworkChanged() = notify("networkChanged")
          fun notifyVpnStartFailed() = notify("vpnStartFailed")
 +        fun notifyScreenStateChanged(isOn: Boolean) = notify("screenStateChanged", isOn)
          fun notifyRunStateChanged(state: RunState) {
              mainHandler.post {
                  activeChannels.forEach { ch ->
-@@ -63,43 +74,32 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -63,43 +76,32 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  VpnPlugin.handleStop(force = true)
                  result.success(true)
              }
@@ -2360,7 +2361,7 @@ index f1ab5fb2..e98f25fa 100644
              "updateNotificationSpeed" -> {
                  VpnPlugin.handleUpdateNotificationSpeed(
                      call.argument<String>("profileName") ?: "",
-@@ -115,18 +115,8 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -115,18 +117,8 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  result.success(true)
              }
              "restoreNotification" -> {
@@ -2381,7 +2382,7 @@ index f1ab5fb2..e98f25fa 100644
                  result.success(true)
              }
              "setHighPriorityNotification" -> {
-@@ -134,6 +124,20 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -134,6 +126,20 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  VpnPlugin.setHighPriorityNotification(enabled)
                  result.success(true)
              }
@@ -2405,7 +2406,42 @@ index f1ab5fb2..e98f25fa 100644
 diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt
 --- a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt
 +++ b/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.kt
-@@ -405,19 +405,13 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -11,6 +11,7 @@ import android.net.NetworkCapabilities
+ import android.net.NetworkRequest
+ import android.os.Build
+ import android.os.IBinder
++import android.os.PowerManager
+ import android.os.SystemClock
+ import android.widget.Toast
+ import androidx.core.content.getSystemService
+@@ -21,8 +22,10 @@ import com.appshub.bettbox.core.Core
+ import com.appshub.bettbox.extensions.awaitResult
+ import com.appshub.bettbox.extensions.asSocketAddressText
+ import com.appshub.bettbox.extensions.resolveDns
++import com.appshub.bettbox.extensions.trafficSpeedInfo
+ import com.appshub.bettbox.models.StartForegroundParams
+ import com.appshub.bettbox.models.VpnOptions
++import com.appshub.bettbox.modules.SmartAutoStop
+ import com.appshub.bettbox.modules.SuspendModule
+ import com.appshub.bettbox.receivers.PauseResumeReceiver
+ import com.appshub.bettbox.services.BaseServiceInterface
+@@ -30,6 +33,7 @@ import com.appshub.bettbox.services.BettboxService
+ import com.appshub.bettbox.services.BettboxVpnService
+ import com.appshub.bettbox.services.LeakWatchdog
+ import com.appshub.bettbox.services.NodeFlagNotification
++import com.appshub.bettbox.services.UnderlyingNetworkMode
+ import com.google.gson.Gson
+ import io.flutter.embedding.engine.plugins.FlutterPlugin
+ import io.flutter.plugin.common.BinaryMessenger
+@@ -45,6 +49,7 @@ import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
+ import kotlinx.coroutines.withTimeoutOrNull
++import java.net.Inet4Address
+ import java.net.Inet6Address
+ import java.net.InetSocketAddress
+ import java.net.NetworkInterface
+@@ -405,19 +410,13 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              this.bettBoxService = null
          }
          this.options = options
@@ -2429,7 +2465,251 @@ diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.k
      fun requestGc() {
          invokeDart("gc")
      }
-@@ -658,35 +652,58 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -513,6 +512,227 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+         }
+     }
+     
++    // ── Публичное API, которого ждут ColdStart/MainActivity/SmartAutoStop,
++    // ServicePlugin и сервисы (портировано из апстрима main; модовые фичи
++    // — пауза, флаг страны, leakWatchdog, защищённый фетч — не затронуты).
++
++    val isConnecting: Boolean get() = isBinding.get() || bettBoxService != null
++
++    /// Явная привязка вне Flutter-движка (ColdStart, MainActivity).
++    /// Регистрация сети идемпотентна (CAS), DNS-синхронизация и rebind
++    /// живут в onAttachedToEngine.
++    fun attach() {
++        registerNetworkCallback()
++    }
++
++    fun hasPhysicalNetwork(): Boolean = getActivePhysicalNetworks().isNotEmpty()
++
++    fun handleQuickResponse() {
++        if (GlobalState.currentRunState != RunState.START) return
++        if (!quickResponseEnabled) return
++        quickResponseJob?.cancel()
++        quickResponseJob = scope.launch {
++            delay(150)
++            if (GlobalState.currentRunState == RunState.START) {
++                android.util.Log.d("VpnPlugin", "Quick Response: Network changed, notifying Dart")
++                ServicePlugin.notifyQuickResponse()
++            }
++        }
++    }
++
++    fun requestSmartAutoStopCheck() = SmartAutoStop.check()
++
++    fun updateSpeedTicker(isScreenOn: Boolean) {
++        if (isScreenOn) {
++            ensureSpeedTicker()
++        } else {
++            stopSpeedTicker()
++        }
++    }
++
++    fun restoreNotification() {
++        stopSpeedTicker()
++        scope.launch {
++            runCatching {
++                when (val service = bettBoxService) {
++                    is BettboxVpnService -> service.restoreNotification()
++                    is BettboxService -> service.restoreNotification()
++                    else -> Unit
++                }
++            }.onFailure {
++                android.util.Log.e("VpnPlugin", "restoreNotification error: ${it.message}")
++            }
++        }
++    }
++
++    internal fun initialUnderlyingNetworkMode(): UnderlyingNetworkMode {
++        if (Build.VERSION.SDK_INT != Build.VERSION_CODES.P) {
++            return UnderlyingNetworkMode.FollowSystemDefault
++        }
++        val upstream = getDefaultPhysicalUpstreamNetwork()
++        return if (upstream != null) {
++            UnderlyingNetworkMode.Explicit(upstream)
++        } else {
++            UnderlyingNetworkMode.FollowSystemDefault
++        }
++    }
++
++    fun getNetworkInfo(): Map<String, Any> = runCatching {
++        val cm = connectivity
++        val network = getDefaultPhysicalNetwork()
++        val caps = network?.let { cm?.getNetworkCapabilities(it) }
++        val link = network?.let { cm?.getLinkProperties(it) }
++        val addresses = link?.linkAddresses
++            ?.map { it.address }
++            ?.filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
++            .orEmpty()
++        val gateway = link?.routes
++            ?.filter { it.isDefaultRoute() }
++            ?.mapNotNull { it.gateway }
++            ?.firstOrNull { it is Inet4Address && !it.isAnyLocalAddress }
++        mapOf(
++            "type" to (physicalTransports.firstOrNull { caps?.hasTransport(it.first) == true }?.second ?: ""),
++            "interface" to (link?.interfaceName ?: ""),
++            "ip" to ((addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull())?.hostAddress ?: ""),
++            "gateway" to (gateway?.hostAddress ?: ""),
++            "dns" to link?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty(),
++        )
++    }.getOrElse {
++        android.util.Log.e("VpnPlugin", "getNetworkInfo error: ${it.message}")
++        emptyMap()
++    }
++
++    private var defaultNetwork: Network? = null
++    private var speedTickerJob: Job? = null
++    private val speedTickerLock = Any()
++
++    private val physicalTransports = listOf(
++        NetworkCapabilities.TRANSPORT_ETHERNET to "Ethernet",
++        NetworkCapabilities.TRANSPORT_WIFI to "Wi-Fi",
++        NetworkCapabilities.TRANSPORT_CELLULAR to "Cellular",
++    )
++
++    private fun isPhysicalInternetCapabilities(caps: NetworkCapabilities?): Boolean =
++        caps != null &&
++            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
++            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
++            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
++            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
++
++    private fun getPhysicalUpstreamNetworks(exclude: Network? = null): Set<Network> {
++        val cm = connectivity ?: return emptySet()
++        val matches: (Network) -> Boolean = { net ->
++            net != exclude && isPhysicalInternetCapabilities(cm.getNetworkCapabilities(net))
++        }
++
++        val tracked = networks.filterTo(LinkedHashSet(), matches)
++        if (tracked.isNotEmpty()) return tracked
++
++        @Suppress("DEPRECATION")
++        val all = runCatching { cm.allNetworks }.getOrNull()
++            ?.filterTo(LinkedHashSet(), matches)
++            .orEmpty()
++        if (all.isNotEmpty()) return all
++
++        return cm.activeNetwork?.takeIf(matches)?.let { setOf(it) } ?: emptySet()
++    }
++
++    private fun getDefaultPhysicalNetwork(): Network? {
++        val cm = connectivity ?: return null
++        val active = cm.activeNetwork
++        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
++        if (active != null && activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == false) {
++            return active
++        }
++        defaultNetwork?.takeIf {
++            cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == false
++        }?.let { return it }
++        return getActivePhysicalNetworks().maxByOrNull { network ->
++            val caps = cm.getNetworkCapabilities(network) ?: return@maxByOrNull -1
++            val index = physicalTransports.indexOfFirst { caps.hasTransport(it.first) }
++            var score = if (index < 0) 0 else physicalTransports.size - index
++            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) score += 4
++            if (index >= 0 && activeCaps?.hasTransport(physicalTransports[index].first) == true) score += 8
++            score
++        }
++    }
++
++    private fun getDefaultPhysicalUpstreamNetwork(exclude: Network? = null): Network? {
++        val cm = connectivity ?: return null
++        val active = cm.activeNetwork
++        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
++        if (active != null && active != exclude && isPhysicalInternetCapabilities(activeCaps)) {
++            return active
++        }
++        defaultNetwork?.takeIf {
++            it != exclude && isPhysicalInternetCapabilities(cm.getNetworkCapabilities(it))
++        }?.let { return it }
++        return getPhysicalUpstreamNetworks(exclude).maxByOrNull { network ->
++            val caps = cm.getNetworkCapabilities(network) ?: return@maxByOrNull -1
++            val index = physicalTransports.indexOfFirst { caps.hasTransport(it.first) }
++            var score = if (index < 0) 0 else physicalTransports.size - index
++            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) score += 4
++            if (index >= 0 && activeCaps?.hasTransport(physicalTransports[index].first) == true) score += 8
++            score
++        }
++    }
++
++    private fun isInteractive(): Boolean =
++        BettboxApplication.getAppContext().getSystemService<PowerManager>()?.isInteractive != false
++
++    private fun ensureSpeedTicker() {
++        synchronized(speedTickerLock) {
++            if (!GlobalState.isSpeedNotificationEnabled) return
++            if (GlobalState.currentRunState != RunState.START) return
++            if (speedTickerJob?.isActive == true) return
++            if (!isInteractive()) return
++            speedTickerJob = scope.launch {
++                val trafficPair = LongArray(2)
++                var lastUp = -1L
++                var lastDown = -1L
++                var lastProfile = ""
++                while (isActive) {
++                    delay(1000)
++                    if (!GlobalState.isSpeedNotificationEnabled || !isInteractive()) break
++                    if (GlobalState.currentRunState == RunState.STOP) break
++                    if (GlobalState.currentRunState != RunState.START || bettBoxService == null) {
++                        continue
++                    }
++                    if (!Core.readTraffic(trafficPair)) continue
++                    val up = trafficPair[0]
++                    val down = trafficPair[1]
++                    val profileName = GlobalState.currentProfileName
++                    if (up == lastUp && down == lastDown && profileName == lastProfile) {
++                        continue
++                    }
++                    lastUp = up
++                    lastDown = down
++                    lastProfile = profileName
++                    applyNotificationSpeed(profileName, trafficSpeedInfo(up, down))
++                }
++            }
++        }
++    }
++
++    private fun stopSpeedTicker() {
++        synchronized(speedTickerLock) {
++            speedTickerJob?.cancel()
++            speedTickerJob = null
++        }
++    }
++
++    private suspend fun applyNotificationSpeed(profileName: String, speedInfo: String) {
++        runCatching {
++            when (val service = bettBoxService) {
++                is BettboxVpnService -> service.updateNotificationSpeed(profileName, speedInfo)
++                is BettboxService -> service.updateNotificationSpeed(profileName, speedInfo)
++                else -> Unit
++            }
++        }.onFailure {
++            android.util.Log.e("VpnPlugin", "applyNotificationSpeed error: ${it.message}")
++        }
++    }
++
+     private fun handleNetworkChange() {
+         val currentNetworkType = getCurrentNetworkType()
+         if (lastNetworkType == null) {
+@@ -528,14 +748,7 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+ 
+             if (!quickResponseEnabled) return
+ 
+-            quickResponseJob?.cancel()
+-            quickResponseJob = scope.launch {
+-                delay(150)
+-                if (GlobalState.currentRunState == RunState.START) {
+-                    android.util.Log.d("VpnPlugin", "Quick Response: Network changed, notifying Dart")
+-                    ServicePlugin.notifyQuickResponse()
+-                }
+-            }
++            handleQuickResponse()
+         }
+     }
+ 
+@@ -658,35 +871,58 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
  
      private fun handleStartService() {
          if (GlobalState.isCurrentlyStopping()) {
@@ -2509,7 +2789,7 @@ diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.k
                  val currentOptions = options
                  val startAllowed = GlobalState.runLock.withLock {
                      if (GlobalState.currentRunState == RunState.START) {
-@@ -726,6 +743,55 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -726,6 +962,55 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
              android.util.Log.e("VpnPlugin", "First start attempt failed: ${e.message}")
          }
  
@@ -2565,7 +2845,7 @@ diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.k
          if (fd == null || (currentOptions.enable && fd <= 0)) {
              if (retry) {
                  android.util.Log.w("VpnPlugin", "VPN establish failed, retrying...")
-@@ -1021,8 +1087,12 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -1021,8 +1306,12 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
          invokeDart("pauseStateChanged", 0L)
      }
  
@@ -2580,7 +2860,7 @@ diff --git a/android/app/src/main/kotlin/com/appshub/bettbox/plugins/VpnPlugin.k
  
          bindTimeoutJob?.cancel()
          bindTimeoutJob = scope.launch {
-@@ -1052,12 +1122,15 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+@@ -1052,12 +1341,15 @@ data object VpnPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                  bindTimeoutJob?.cancel()
                  bindTimeoutJob = null
                  android.util.Log.e("VpnPlugin", "bindService returned false (rejected by system)")
@@ -404087,7 +404367,7 @@ diff --git a/pubspec.yaml b/pubspec.yaml
  description: A multi-platform proxy client based on Mihomo, simple and easy to use, open-source and ad-free.
  publish_to: 'none'
 -version: 1.19.4+2026100101
-+version: 1.20.6+2026122606
++version: 1.20.6+2026122607
  environment:
 -  sdk: '>=3.9.0 <4.0.0'
 +  sdk: '>=3.13.0 <4.0.0'
