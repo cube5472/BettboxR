@@ -1,21 +1,28 @@
 diff --git a/lib/clash/lib.dart b/lib/clash/lib.dart
-index 4063bec..7b0d1df 100644
+index 4063bec..ac47852 100644
 --- a/lib/clash/lib.dart
 +++ b/lib/clash/lib.dart
-@@ -80,7 +80,11 @@ class ClashLib extends ClashHandlerInterface with AndroidClashInterface {
+@@ -79,8 +79,17 @@ class ClashLib extends ClashHandlerInterface with AndroidClashInterface {
+           if (!_canSendCompleter.isCompleted) {
              _canSendCompleter.complete(true);
            }
-         } else {
+-        } else {
 -          handleResult(ActionResult.fromJson(json.decode(message)));
-+          handleResult(
-+            ActionResult.fromJson(
-+              json.decode(message as String) as Map<String, Object?>,
-+            ),
-+          );
++        } else if (message is String) {
++          // bettboxr: ядро 1.20.4 отвечает фреймами «header\npayload»
++          // (ActionResult.Json в core/action.go), а не плоским JSON, как
++          // ядро 1.19.6. Старый парсер json.decode(message) ломал все
++          // ответы: пустой payload (успешный импорт профиля и т.п.)
++          // парсился как голый header → data=null → json.encode(null)
++          // давал строку "null" → throw "null" → профили «не
++          // добавлялись», а фреймы с payload падали FormatException —
++          // логи и статусы ядра не доходили до UI («логов никаких»).
++          // handleResultMessage — штатный парсер фреймов апстрима 1.20.4.
++          handleResultMessage(message);
          }
        });
      }
-@@ -180,7 +184,7 @@ class ClashLib extends ClashHandlerInterface with AndroidClashInterface {
+@@ -180,7 +189,7 @@ class ClashLib extends ClashHandlerInterface with AndroidClashInterface {
    Future<AndroidVpnOptions?> getAndroidVpnOptions() async {
      final res = await invoke<String>(method: ActionMethod.getAndroidVpnOptions);
      if (res.isEmpty) return null;
@@ -24,7 +31,7 @@ index 4063bec..7b0d1df 100644
    }
  
    @override
-@@ -223,7 +227,7 @@ class ClashLibHandler {
+@@ -223,7 +232,7 @@ class ClashLibHandler {
      final completer = Completer<String>();
      final receiver = ReceivePort();
      receiver.listen((message) {
@@ -33,7 +40,7 @@ index 4063bec..7b0d1df 100644
          completer.complete(message);
          receiver.close();
        }
-@@ -259,7 +263,9 @@ class ClashLibHandler {
+@@ -259,7 +268,9 @@ class ClashLibHandler {
  
    AndroidVpnOptions getAndroidVpnOptions() {
      final vpnOptionsRaw = clashFFI.getAndroidVpnOptions();
@@ -44,7 +51,7 @@ index 4063bec..7b0d1df 100644
      clashFFI.freeCString(vpnOptionsRaw);
      return AndroidVpnOptions.fromJson(vpnOptions);
    }
-@@ -269,7 +275,7 @@ class ClashLibHandler {
+@@ -269,7 +280,7 @@ class ClashLibHandler {
      final trafficString = trafficRaw.cast<Utf8>().toDartString();
      clashFFI.freeCString(trafficRaw);
      if (trafficString.isEmpty) return Traffic();
@@ -53,7 +60,7 @@ index 4063bec..7b0d1df 100644
    }
  
    Traffic getTotalTraffic(bool value) {
-@@ -277,7 +283,7 @@ class ClashLibHandler {
+@@ -277,7 +288,7 @@ class ClashLibHandler {
      final trafficString = trafficRaw.cast<Utf8>().toDartString();
      clashFFI.freeCString(trafficRaw);
      if (trafficString.isEmpty) return Traffic();
@@ -62,7 +69,7 @@ index 4063bec..7b0d1df 100644
    }
  
    Future<bool> startListener() async {
-@@ -326,31 +332,36 @@ class ClashLibHandler {
+@@ -326,31 +337,36 @@ class ClashLibHandler {
      InitParams initParams,
      SetupParams setupParams,
      CoreState state,
