@@ -51,7 +51,10 @@ jobs:
         shell: bash
         run: |
           set -e
-          git apply --whitespace=nowarn patches/upstream-sync.patch
+          # дельту юниона здесь не трогаем: в sync-патче остался ханк на этот
+          # файл под старое содержимое, а в репо уже влит свежий
+          # subscription-union.patch (v73-ci-fix) — без exclude шаг падает
+          git apply --whitespace=nowarn --exclude=patches/subscription-union.patch patches/upstream-sync.patch
           while read -r op sha path; do
             [ -z "$path" ] && continue
             case "$op" in
@@ -188,7 +191,10 @@ jobs:
         shell: bash
         run: |
           set -e
-          git apply --whitespace=nowarn patches/upstream-sync.patch
+          # дельту юниона здесь не трогаем: в sync-патче остался ханк на этот
+          # файл под старое содержимое, а в репо уже влит свежий
+          # subscription-union.patch (v73-ci-fix) — без exclude шаг падает
+          git apply --whitespace=nowarn --exclude=patches/subscription-union.patch patches/upstream-sync.patch
           while read -r op sha path; do
             [ -z "$path" ] && continue
             case "$op" in
